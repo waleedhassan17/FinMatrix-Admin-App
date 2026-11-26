@@ -9,7 +9,16 @@ module.exports = {
   // react-redux is listed separately from redux: the negative lookahead is
   // anchored straight after `node_modules/`, so `redux` does not also cover
   // `react-redux`. Screen tests that mount a <Provider> need it.
+  //
+  // `expo`: babel-preset-expo turns an EXPO_PUBLIC_* read into an import of
+  // expo/virtual/env (ESM), which must be transformed too.
+  // AsyncStorage has no native module under Jest; the package ships an
+  // in-memory mock for exactly this (react-native-async-storage docs, "Jest").
+  moduleNameMapper: {
+    '^@react-native-async-storage/async-storage$':
+      '@react-native-async-storage/async-storage/jest/async-storage-mock',
+  },
   transformIgnorePatterns: [
-    'node_modules/(?!((jest-)?react-native|@react-native(-community)?|@reduxjs/toolkit|immer|redux|react-redux|reselect)/)',
+    'node_modules/(?!((jest-)?react-native|@react-native(-community)?|@reduxjs/toolkit|immer|redux|react-redux|reselect|expo)/)',
   ],
 };
