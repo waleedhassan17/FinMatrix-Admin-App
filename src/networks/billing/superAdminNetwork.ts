@@ -56,15 +56,31 @@ export const getCompanyDetailAPI = async (id: string): Promise<any> => {
   }
 };
 
+/**
+ * Since launch, approving needs plan terms — a plan with an end date, or
+ * `asTrial` — and the server refuses a bare `active` for a company awaiting
+ * review (PLAN_REQUIRED_FOR_APPROVAL). Deactivating is a suspension; its
+ * `reason` reaches the owner.
+ */
+export interface PlanTerms {
+  plan?: string;
+  startDate?: string;
+  endDate?: string;
+  asTrial?: boolean;
+}
+
 export const updateCompanyStatusAPI = async (
   id: string,
   status: string,
   rejectionReason?: string,
+  terms?: PlanTerms,
 ): Promise<any> => {
   try {
     const res = await api.patch(`/super-admin/companies/${id}/status`, {
       status,
       rejectionReason,
+      ...(status === 'inactive' && rejectionReason ? { reason: rejectionReason } : {}),
+      ...(terms ?? {}),
     });
     return res.data;
   } catch (e: any) {

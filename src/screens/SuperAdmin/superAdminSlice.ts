@@ -12,6 +12,7 @@ import {
   updateSubscriptionPlanAPI,
   deleteSubscriptionPlanAPI,
   updateCompanyStatusAPI,
+  type PlanTerms,
   getCompanyDetailAPI,
   updateFeatureOverrideAPI,
   assignSubscriptionAPI,
@@ -220,8 +221,8 @@ export const superAdminSlice = createAppSlice({
     ),
 
     updateCompanyStatusLocal: create.asyncThunk(
-      async (args: { id: string; status: string; rejectionReason?: string }) => {
-        const res = await updateCompanyStatusAPI(args.id, args.status, args.rejectionReason);
+      async (args: { id: string; status: string; rejectionReason?: string; terms?: PlanTerms }) => {
+        const res = await updateCompanyStatusAPI(args.id, args.status, args.rejectionReason, args.terms);
         return companyStatusResponseSerializer(res);
       },
       {

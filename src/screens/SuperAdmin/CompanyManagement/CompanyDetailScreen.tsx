@@ -30,6 +30,8 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Alert } from '../../../utils/alert';
 import { useAppDispatch, useAppSelector } from '../../../hooks/useReduxHooks';
 import { THEME, statusStyle } from '../../../theme';
+import PlanTermsSheet from '../../../components/PlanTermsSheet';
+import type { PlanTerms } from '../../../networks/billing/superAdminNetwork';
 import { BILLING_DISABLED_BUILD } from '../../../utils/featureFlags';
 import { companyStage, companyStatusLabel } from '../../../utils/companyStatus';
 import {
@@ -226,6 +228,8 @@ const CompanyDetailScreen: React.FC<Props> = ({ route, navigation }) => {
   const [refreshing, setRefreshing] = useState(false);
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
+  // Approving needs a plan and an end date (or a trial) — see PlanTermsSheet.
+  const [termsOpen, setTermsOpen] = useState(false);
   const [reason, setReason] = useState('');
 
   const load = useCallback(() => dispatch(loadCompanyDetail(id)), [dispatch, id]);
@@ -244,10 +248,10 @@ const CompanyDetailScreen: React.FC<Props> = ({ route, navigation }) => {
   }, [load]);
 
   const decide = useCallback(
-    async (next: string, title: string, body: string, rejectionReason?: string) => {
+    async (next: string, title: string, body: string, rejectionReason?: string, terms?: PlanTerms) => {
       try {
         await dispatch(
-          updateCompanyStatusLocal({ id, status: next, rejectionReason }),
+          updateCompanyStatusLocal({ id, status: next, rejectionReason, terms }),
         ).unwrap();
         await load();
         Alert.alert(title, body);
@@ -455,12 +459,7 @@ const CompanyDetailScreen: React.FC<Props> = ({ route, navigation }) => {
                   style={[S.actionBtn, S.actionPrimary]}
                   disabled={actionStatus === 'loading'}
                   onPress={() =>
-                    confirmThen(
-                      `Approve ${company.name}?`,
-                      'The owner can sign in and start using FinMatrix straight away, and we email them to say so.',
-                      'Approve',
-                      () => decide('active', 'Approved', `${company.name} has been approved. The owner has been emailed.`),
-                    )
+                    setTermsOpen(true)
                   }
                 >
                   <Text style={S.actionPrimaryText}>Approve</Text>
@@ -495,12 +494,7 @@ const CompanyDetailScreen: React.FC<Props> = ({ route, navigation }) => {
                 disabled={actionStatus === 'loading'}
                 onPress={() =>
                   norm === 'rejected'
-                    ? confirmThen(
-                        `Approve ${company.name}?`,
-                        'The owner can sign in and start using FinMatrix straight away, and we email them to say so.',
-                        'Approve',
-                        () => decide('active', 'Approved', `${company.name} has been approved. The owner has been emailed.`),
-                      )
+                    ? setTermsOpen(true)
                     : confirmThen(
                         `Activate ${company.name}?`,
                         'The owner and their team can sign in again straight away, with all their data as they left it. We email the owner.',
@@ -514,6 +508,22 @@ const CompanyDetailScreen: React.FC<Props> = ({ route, navigation }) => {
             )}
           </View>
         </ScrollView>
+      )}
+
+      {company && (
+        <PlanTermsSheet
+          visible={termsOpen}
+          title={`Approve ${company.name}`}
+          confirmLabel="Approve"
+          allowTrial
+          requestedPlan={(company as { requestedPlan?: string | null }).requestedPlan}
+          busy={actionStatus === 'loading'}
+          onClose={() => setTermsOpen(false)}
+          onConfirm={async terms => {
+            setTermsOpen(false);
+            await decide('active', 'Approved', `${company.name} has been approved. The owner has been emailed.`, undefined, terms);
+          }}
+        />
       )}
 
       {/* The server returns 400 when a rejection carries no reason, and the
