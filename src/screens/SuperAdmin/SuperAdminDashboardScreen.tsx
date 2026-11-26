@@ -32,6 +32,8 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 import { useAppDispatch, useAppSelector } from '../../hooks/useReduxHooks';
 import { THEME } from '../../theme';
+import PlanTermsSheet from '../../components/PlanTermsSheet';
+import type { PlanTerms } from '../../networks/billing/superAdminNetwork';
 import { AdminScreenHeader, DataTableRow } from '../../components/admin/AdminUI';
 import { Alert } from '../../utils/alert';
 import { companyStatusLabel, isUnsubmitted } from '../../utils/companyStatus';
@@ -122,33 +124,23 @@ const SuperAdminDashboardScreen: React.FC = () => {
       params: { id: c.id, name: c.name },
     });
 
-  const approve = (c: CompanyListItem) => {
-    Alert.alert(
-      `Approve ${c.name}?`,
-      'The owner can sign in and start using FinMatrix straight away, and we email them to say so.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Approve',
-          onPress: async () => {
-            setApprovingId(c.id);
-            try {
-              await dispatch(updateCompanyStatusLocal({ id: c.id, status: 'active' })).unwrap();
-              await load();
-            } catch (e) {
-              Alert.alert(
-                'Could not approve the company',
-                e instanceof Error && e.message
-                  ? e.message
-                  : 'Please check your connection and try again.',
-              );
-            } finally {
-              setApprovingId(null);
-            }
-          },
-        },
-      ],
-    );
+  // Approving needs a plan and an end date, or a trial (PlanTermsSheet).
+  const [approving, setApproving] = useState<CompanyListItem | null>(null);
+  const approve = (c: CompanyListItem) => setApproving(c);
+  const confirmApprove = async (c: CompanyListItem, terms: PlanTerms) => {
+    setApproving(null);
+    setApprovingId(c.id);
+    try {
+      await dispatch(updateCompanyStatusLocal({ id: c.id, status: 'active', terms })).unwrap();
+      await load();
+    } catch (e) {
+      Alert.alert(
+        'Could not approve the company',
+        e instanceof Error && e.message ? e.message : 'Please check your connection and try again.',
+      );
+    } finally {
+      setApprovingId(null);
+    }
   };
 
   const companies = stats?.companies;
@@ -326,6 +318,17 @@ const SuperAdminDashboardScreen: React.FC = () => {
           </View>
         )}
       </ScrollView>
+      {approving && (
+        <PlanTermsSheet
+          visible
+          title={`Approve ${approving.name}`}
+          confirmLabel="Approve"
+          allowTrial
+          requestedPlan={(approving as { requestedPlan?: string | null }).requestedPlan}
+          onClose={() => setApproving(null)}
+          onConfirm={terms => void confirmApprove(approving, terms)}
+        />
+      )}
     </SafeAreaView>
   );
 };

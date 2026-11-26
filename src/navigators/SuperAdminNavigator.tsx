@@ -17,6 +17,8 @@ import RevenueAnalyticsScreen from '../screens/SuperAdmin/Analytics/RevenueAnaly
 import SubscriptionPlansScreen from '../screens/SuperAdmin/SubscriptionPlans/SubscriptionPlansScreen';
 import PaymentSubmissionsScreen from '../screens/SuperAdmin/PaymentSubmissions/PaymentSubmissionsScreen';
 import AdminSettingsScreen from '../screens/SuperAdmin/AdminSettings/AdminSettingsScreen';
+import LaunchQueuesScreen from '../screens/SuperAdmin/Launch/LaunchQueuesScreen';
+import DemoRequestsScreen from '../screens/SuperAdmin/Launch/DemoRequestsScreen';
 import { THEME } from '../theme';
 import { BILLING_DISABLED_BUILD } from '../utils/featureFlags';
 
@@ -35,6 +37,8 @@ import { BILLING_DISABLED_BUILD } from '../utils/featureFlags';
 export type SuperAdminTabParamList = {
   Dashboard: undefined;
   Companies: NavigatorScreenParams<CompaniesStackParamList> | undefined;
+  Queues: undefined;
+  Demos: undefined;
   Payments: undefined;
   Analytics: undefined;
   Plans: undefined;
@@ -47,6 +51,8 @@ const Tab = createBottomTabNavigator<SuperAdminTabParamList>();
 const TAB_CONFIG: Record<string, { icon: string; label: string }> = {
   Dashboard: { icon: 'grid', label: 'Dashboard' },
   Companies: { icon: 'briefcase', label: 'Companies' },
+  Queues: { icon: 'gift', label: 'Trials' },
+  Demos: { icon: 'calendar', label: 'Demos' },
   Payments: { icon: 'check-square', label: 'Payments' },
   Analytics: { icon: 'bar-chart-2', label: 'Analytics' },
   Plans: { icon: 'credit-card', label: 'Plans' },
@@ -88,6 +94,8 @@ const SuperAdminNavigator: React.FC = () => (
   >
     <Tab.Screen name="Dashboard" component={SuperAdminDashboardScreen} />
     <Tab.Screen name="Companies" component={CompaniesStackNavigator} />
+    <Tab.Screen name="Queues" component={LaunchQueuesScreen} />
+    <Tab.Screen name="Demos" component={DemoRequestsScreen} />
     {/* BILLING-DISABLED BUILD: nothing is sold, so there are no payments to
         verify, no revenue to chart and no plans to edit. The screens are
         unregistered, not deleted — flipping the flag brings them back. */}

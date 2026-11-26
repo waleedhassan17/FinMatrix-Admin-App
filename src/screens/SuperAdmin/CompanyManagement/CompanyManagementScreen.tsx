@@ -28,6 +28,8 @@ import type { CompaniesStackParamList } from '../../../navigators/CompaniesStack
 
 import { useAppDispatch, useAppSelector } from '../../../hooks/useReduxHooks';
 import { THEME, statusStyle } from '../../../theme';
+import PlanTermsSheet from '../../../components/PlanTermsSheet';
+import type { PlanTerms } from '../../../networks/billing/superAdminNetwork';
 import { BILLING_DISABLED_BUILD } from '../../../utils/featureFlags';
 import { companyStage, companyStatusLabel } from '../../../utils/companyStatus';
 import {
@@ -503,6 +505,7 @@ const CompanyManagementScreen: React.FC = () => {
       title: string,
       body: string,
       rejectionReason?: string,
+      terms?: PlanTerms,
     ) => {
       if (!selectedCompany) return;
       try {
@@ -511,6 +514,7 @@ const CompanyManagementScreen: React.FC = () => {
             id: selectedCompany.id,
             status,
             rejectionReason,
+            terms,
           }),
         ).unwrap();
         setModalVisible(false);
@@ -527,11 +531,12 @@ const CompanyManagementScreen: React.FC = () => {
     [dispatch, selectedCompany],
   );
 
-  const handleApprove = useCallback(
-    () =>
-      decide('active', 'Approved', `${selectedCompany?.name} has been approved.`),
-    [decide, selectedCompany],
-  );
+  // Approving needs a plan and an end date, or a trial: the sheet asks.
+  const [termsOpen, setTermsOpen] = useState(false);
+  const handleApprove = useCallback(async () => {
+    setModalVisible(false);
+    setTermsOpen(true);
+  }, []);
 
   const handleReject = useCallback(
     (reason: string) =>
@@ -733,6 +738,20 @@ const CompanyManagementScreen: React.FC = () => {
         onDeactivate={handleDeactivate}
         onReactivate={handleReactivate}
       />
+      {selectedCompany && (
+        <PlanTermsSheet
+          visible={termsOpen}
+          title={`Approve ${selectedCompany.name}`}
+          confirmLabel="Approve"
+          allowTrial
+          requestedPlan={(selectedCompany as { requestedPlan?: string | null }).requestedPlan}
+          onClose={() => setTermsOpen(false)}
+          onConfirm={async terms => {
+            setTermsOpen(false);
+            await decide('active', 'Approved', `${selectedCompany.name} has been approved.`, undefined, terms);
+          }}
+        />
+      )}
     </SafeAreaView>
   );
 };
