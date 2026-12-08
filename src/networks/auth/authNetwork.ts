@@ -4,6 +4,7 @@
 
 import { api, setTokens, setStoredCompanyId, clearTokens, getAccessToken, extractErrorMessage } from '../network/apiHelpers';
 import { clearIntentionalSignOut } from '../../utils/authEvents';
+import { connectivityCodeFor, isConnectivityError } from '../network/networkErrors';
 import { userResponseSerializer } from '../../serializers/authSerializer';
 import { normalizePkPhone } from '../../utils/phone';
 
@@ -117,6 +118,12 @@ export const authLogin = async ({
             : null,
       });
     }
+    // FinMatrix never answered (no internet, or the API is down): say that,
+    // with a code the sign-in screen words as a connection notice rather than
+    // "Authentication failed".
+    if (isConnectivityError(e)) {
+      throw new AuthError(extractErrorMessage(e), connectivityCodeFor(e));
+    }
     throw new Error(extractErrorMessage(e));
   }
 };
@@ -135,14 +142,29 @@ export const authLogin = async ({
 
 // ─── Get Current User (Me) ───────────────────────────
 
-export const authMe = async () => {
+/** A failed /auth/me, keeping what the session bootstrap decides on. */
+export type AuthMeError = Error & {
+  /** The HTTP status when FinMatrix answered; undefined when it did not. */
+  status?: number;
+  /** OFFLINE / UNREACHABLE for a dropped connection, else the server's code. */
+  code?: string;
+};
+
+export const authMe = async (opts: { timeout?: number } = {}) => {
   try {
-    const response = await api.get('/auth/me');
+    const response = await api.get('/auth/me', opts.timeout ? { timeout: opts.timeout } : undefined);
     const { user: backendUser, companies, companyId, companyStatus, companyType, features, subscription } = response.data.data;
     const user = mapUser(backendUser, companyStatus, { companyType, features, subscription });
     return { data: { user, companies, companyId } };
   } catch (e: any) {
-    throw new Error(extractErrorMessage(e));
+    // The status and the connectivity code survive: the session bootstrap
+    // signs out only when FinMatrix refused the session (401), never because
+    // the phone was offline or the API was down.
+    const body = e?.response?.data;
+    const err: AuthMeError = new Error(extractErrorMessage(e));
+    err.status = e?.response?.status;
+    err.code = isConnectivityError(e) ? connectivityCodeFor(e) : body?.error?.code ?? body?.code;
+    throw err;
   }
 };
 

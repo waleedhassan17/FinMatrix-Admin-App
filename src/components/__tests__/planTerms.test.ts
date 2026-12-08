@@ -1,6 +1,8 @@
 // Approving from the app sends a plan with an end date, or a trial — never a
 // bare approval (the server refuses that since launch).
 
+// The sheet shows a failed plans load with AdminInlineError, which draws an icon.
+jest.mock('@expo/vector-icons', () => ({ Feather: 'Feather' }));
 jest.mock('../../networks/launch/launchNetwork', () => ({ getOfferedPlans: jest.fn(async (): Promise<unknown[]> => []) }));
 jest.mock('../../networks/network/apiHelpers', () => ({ api: {}, extractErrorMessage: (e: Error) => e.message }));
 

@@ -13,6 +13,7 @@ import type { PlanTerms } from '../networks/billing/superAdminNetwork';
 import { getOfferedPlans, type OfferedPlan } from '../networks/launch/launchNetwork';
 import { THEME } from '../theme';
 import { addMonths, pktDate } from '../utils/consoleUrl';
+import { AdminInlineError } from './admin/AdminUI';
 
 const { colors, radius, spacing, typography } = THEME;
 
@@ -46,6 +47,10 @@ interface Props {
 
 const PlanTermsSheet: React.FC<Props> = ({ visible, title, confirmLabel, allowTrial, requestedPlan, busy, onClose, onConfirm }) => {
   const [plans, setPlans] = useState<OfferedPlan[]>([]);
+  // Why the plans did not load, and a counter Try again bumps to ask again.
+  // A failure used to leave the spinner turning for good.
+  const [plansError, setPlansError] = useState('');
+  const [attempt, setAttempt] = useState(0);
   const [asTrial, setAsTrial] = useState(false);
   const [plan, setPlan] = useState('');
   const [months, setMonths] = useState(12);
@@ -55,10 +60,11 @@ const PlanTermsSheet: React.FC<Props> = ({ visible, title, confirmLabel, allowTr
     getOfferedPlans()
       .then(list => {
         setPlans(list);
+        setPlansError('');
         setPlan(prev => prev || (requestedPlan && list.some(p => p.key === requestedPlan) ? requestedPlan : ''));
       })
-      .catch((): void => undefined);
-  }, [visible, requestedPlan]);
+      .catch((e: unknown) => setPlansError(e instanceof Error && e.message ? e.message : 'The plans could not be loaded.'));
+  }, [visible, requestedPlan, attempt]);
 
   const terms = termsFor({ asTrial, plan, months });
   const chip = (active: boolean) => [S.chip, active && S.chipOn];
@@ -84,7 +90,9 @@ const PlanTermsSheet: React.FC<Props> = ({ visible, title, confirmLabel, allowTr
             ) : (
               <>
                 <Text style={S.label}>Plan</Text>
-                {plans.length === 0 ? (
+                {plans.length === 0 && plansError ? (
+                  <AdminInlineError message={plansError} onRetry={() => setAttempt(n => n + 1)} />
+                ) : plans.length === 0 ? (
                   <ActivityIndicator color={colors.primary} />
                 ) : (
                   plans.map(p => (

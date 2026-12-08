@@ -18,6 +18,20 @@ import {
   emitRiderSeatLocked,
   isIntentionalSignOut,
 } from '../../utils/authEvents';
+import {
+  isDeviceOffline,
+  reportApiOk,
+  reportApiUnreachable,
+  setHealthUrl,
+} from '../../services/connectivity';
+import {
+  connectivityCode,
+  connectivityMessage,
+  isConnectivityError,
+  offlineRequestError,
+  UNREACHABLE_CODE,
+  UNREACHABLE_MESSAGE,
+} from './networkErrors';
 
 // ★ BACKEND BASE URL ★
 // Production by default, so a normal build is unchanged. Override to run
@@ -33,6 +47,10 @@ import {
 export const API_BASE_URL =
   process.env.EXPO_PUBLIC_API_URL?.trim() ||
   'https://finmatrix-api.duckdns.org/api/v1';
+
+// The connection monitor asks this public, unthrottled liveness route whether
+// FinMatrix is answering (services/connectivity.ts).
+setHealthUrl(`${API_BASE_URL}/health`);
 
 // Token/company storage lives in utils/storageUtils.ts (Consultant_Mobile
 // convention); re-exported here so the domain network files keep importing
@@ -56,6 +74,13 @@ export const api = axios.create({
 // ─── Request Interceptor ────────────────────────────
 api.interceptors.request.use(
   async (config: InternalAxiosRequestConfig) => {
+    // No network at all (airplane mode, Wi-Fi and data off): refuse now with
+    // the offline message instead of letting the request wait out the
+    // timeout. Only NetInfo's definitive "not connected" does this; a network
+    // Android merely suspects has no internet still gets to try.
+    if (isDeviceOffline()) {
+      throw offlineRequestError(config);
+    }
     const token = await getAccessToken();
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
@@ -84,9 +109,38 @@ const processQueue = (error: any, token: string | null = null) => {
   failedQueue = [];
 };
 
+/**
+ * A refresh the server REFUSED (the session is over) versus one that never got
+ * an answer (no network, a timeout, the API down or busy). Only a refusal may
+ * end the session: a dropped signal while the token renewed used to sign the
+ * administrator out.
+ */
+const refusedRefresh = (e: any): boolean => {
+  if (e?.refreshRefused) return true;
+  const status = e?.response?.status;
+  return status === 400 || status === 401 || status === 403;
+};
+
+const refusal = (message: string): Error => Object.assign(new Error(message), { refreshRefused: true });
+
+/** Answered requests mean FinMatrix is reachable; unanswered ones get checked. */
+const reportOutcome = (error: AxiosError | null) => {
+  if (!error) {
+    reportApiOk();
+  } else if (isConnectivityError(error)) {
+    reportApiUnreachable();
+  } else if (error.response) {
+    reportApiOk();
+  }
+};
+
 api.interceptors.response.use(
-  response => response,
+  response => {
+    reportOutcome(null);
+    return response;
+  },
   async (error: AxiosError) => {
+    reportOutcome(error);
     const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
 
     // Skip refresh for auth endpoints — a 401 there IS the real error
@@ -137,19 +191,35 @@ api.interceptors.response.use(
       try {
         const refreshToken = await getRefreshToken();
         if (!refreshToken) {
-          throw new Error('No refresh token');
+          throw refusal('No refresh token');
+        }
+        if (isDeviceOffline()) {
+          // Nothing to ask: keep the session and report the phone offline.
+          throw offlineRequestError(originalRequest);
         }
         const { data } = await axios.post(`${API_BASE_URL}/auth/refresh-token`, {
           refreshToken,
         });
-        const newAccess = data.data.accessToken;
-        const newRefresh = data.data.refreshToken;
+        const pair = data?.data ?? data;
+        if (!pair?.accessToken || !pair?.refreshToken) {
+          throw refusal('No token in refresh response');
+        }
+        const newAccess = pair.accessToken;
+        const newRefresh = pair.refreshToken;
         await setTokens(newAccess, newRefresh);
         processQueue(null, newAccess);
         originalRequest.headers.Authorization = `Bearer ${newAccess}`;
         return api(originalRequest);
       } catch (refreshError) {
         processQueue(refreshError, null);
+        if (!refusedRefresh(refreshError)) {
+          // The refresh never got an answer, or the API is down or busy. The
+          // session is fine; the connection is not. Keep the tokens (the next
+          // request refreshes again once FinMatrix answers) and fail this
+          // request as the connectivity error it is.
+          if (isConnectivityError(refreshError)) reportApiUnreachable();
+          return Promise.reject(refreshError);
+        }
         await clearTokens();
         // Tell the app the session is gone so it dispatches signOut() and
         // returns to sign-in (handler registered in AppContainer). Without
@@ -177,9 +247,12 @@ export const extractErrorMessage = (error: any): string => {
     const status = error.response?.status;
     const data = error.response?.data;
 
+    // No answer at all: no network, a timeout, DNS/TLS failure. Say which.
+    if (!error.response) return connectivityMessage(error);
+
     // If backend returned HTML (e.g. Heroku error page), don't try to parse it
     if (typeof data === 'string' && data.includes('<!DOCTYPE')) {
-      if (status === 502 || status === 503) return 'Server is temporarily unavailable. Please try again in a moment.';
+      if (status === 502 || status === 503 || status === 504) return UNREACHABLE_MESSAGE;
       if (status === 500) return 'Internal server error. Please try again later.';
       return `Server error (${status}). Please try again later.`;
     }
@@ -195,21 +268,24 @@ export const extractErrorMessage = (error: any): string => {
     if (status === 429) return 'Too many requests. Please wait a moment.';
     if (status === 403) return 'You do not have permission for this action.';
     if (status === 404) return 'Resource not found.';
-    if (status === 502 || status === 503) return 'Server is temporarily unavailable. Please try again in a moment.';
+    if (status === 502 || status === 503 || status === 504) return UNREACHABLE_MESSAGE;
     if (status === 500) return 'Internal server error. Please try again later.';
-    if (!error.response) return 'Network error. Please check your connection.';
   }
   return error?.message || 'An unexpected error occurred.';
 };
 
 // ─── Error Code Extractor ───────────────────────────
-// The message alone cannot be branched on. Every network function here wraps
-// failures as `new Error(extractErrorMessage(e))`, which flattens the server's
-// `{ error: { code, message } }` down to a string and throws the code away — so
-// a screen that wants to react to a SPECIFIC rejection has nothing to test. The
-// auth module worked around this with its own AuthError class, which is why
-// SignInScreen can route EMAIL_NOT_VERIFIED to the right screen and nothing
-// else in the app can do the same. This is that pattern, generalised.
-
-
-
+// The message alone cannot be branched on: the server's code, or OFFLINE /
+// UNREACHABLE when FinMatrix never answered, so a screen can tell a dropped
+// connection from a refusal (networks/network/networkErrors.ts).
+export const extractErrorCode = (error: any): string | undefined => {
+  if (axios.isAxiosError(error)) {
+    if (!error.response) return connectivityCode();
+    const data: any = error.response?.data;
+    // NestJS standard is { error: { code } }; some handlers put it at the top.
+    const code = data?.error?.code ?? data?.code;
+    if (!code && isConnectivityError(error)) return UNREACHABLE_CODE;
+    return code;
+  }
+  return error?.code;
+};

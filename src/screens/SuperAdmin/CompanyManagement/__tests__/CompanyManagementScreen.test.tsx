@@ -7,6 +7,11 @@
 // server. These assert the failure path: the success alert must not fire, and
 // the modal must stay open holding whatever the reviewer typed.
 
+// The first render loads the screen's whole module tree, which on a cold
+// cache with the full suite running beside it (as on CI) can pass the 5 s
+// default; the app's Rider details suite needed the same.
+jest.setTimeout(30000);
+
 jest.mock('@expo/vector-icons', () => ({ Feather: 'Feather' }));
 jest.mock('expo-linear-gradient', () => ({ LinearGradient: 'LinearGradient' }));
 jest.mock('react-native-safe-area-context', () => ({
@@ -19,6 +24,7 @@ jest.mock('react-native-safe-area-context', () => ({
 jest.mock('../../../../components/admin/AdminUI', () => ({
   AdminScreenHeader: 'AdminScreenHeader',
   AdminErrorState: 'AdminErrorState',
+  AdminInlineError: 'AdminInlineError',
   AdminEmptyState: 'AdminEmptyState',
   FilterChip: 'FilterChip',
 }));

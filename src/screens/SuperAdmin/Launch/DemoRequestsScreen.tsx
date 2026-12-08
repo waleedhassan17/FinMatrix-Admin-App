@@ -9,7 +9,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AdminScreenHeader } from '../../../components/admin/AdminUI';
+import { AdminErrorState, AdminInlineError, AdminScreenHeader } from '../../../components/admin/AdminUI';
 import { listDemoRequests, setDemoStatus, type DemoRequest, type DemoStatus } from '../../../networks/launch/launchNetwork';
 import { THEME } from '../../../theme';
 import { consoleLink, waLink } from '../../../utils/consoleUrl';
@@ -33,6 +33,9 @@ const DemoRequestsScreen: React.FC = () => {
   const [rows, setRows] = useState<DemoRequest[]>([]);
   const [counts, setCounts] = useState<Partial<Record<DemoStatus, number>>>({});
   const [loading, setLoading] = useState(true);
+  // Why the last load failed. Said on the screen, not in an alert: with no
+  // rows, an alert left "No demo requests here." behind it, which read as fact.
+  const [error, setError] = useState('');
 
   // State is set only after the request settles; reloads switch the
   // spinner on themselves, so the effect sets nothing synchronously.
@@ -41,8 +44,9 @@ const DemoRequestsScreen: React.FC = () => {
       const r = await listDemoRequests(filter || undefined);
       setRows(r.items);
       setCounts(r.counts);
+      setError('');
     } catch (e) {
-      Alert.alert('Could not load demo requests', (e as Error).message);
+      setError((e as Error).message);
     } finally {
       setLoading(false);
     }
@@ -55,8 +59,9 @@ const DemoRequestsScreen: React.FC = () => {
         if (!live) return;
         setRows(r.items);
         setCounts(r.counts);
+        setError('');
       })
-      .catch(e => live && Alert.alert('Could not load demo requests', (e as Error).message))
+      .catch(e => live && setError((e as Error).message))
       .finally(() => live && setLoading(false));
     return () => {
       live = false;
@@ -82,6 +87,10 @@ const DemoRequestsScreen: React.FC = () => {
             style={[S.tab, filter === f.key && S.tabOn]}
             onPress={() => {
               setLoading(true);
+              // The last filter's rows must not stand in for this one's if
+              // its load fails.
+              setRows([]);
+              setError('');
               setFilter(f.key);
             }}
           >
@@ -106,10 +115,21 @@ const DemoRequestsScreen: React.FC = () => {
       >
         {loading && rows.length === 0 ? (
           <ActivityIndicator color={colors.primary} />
+        ) : error && rows.length === 0 ? (
+          <AdminErrorState
+            title="Could not load demo requests"
+            message={error}
+            onRetry={() => {
+              setLoading(true);
+              void load();
+            }}
+          />
         ) : rows.length === 0 ? (
           <Text style={S.empty}>No demo requests here.</Text>
         ) : (
-          rows.map(d => (
+          <>
+          {error ? <AdminInlineError message={error} onRetry={() => void load()} /> : null}
+          {rows.map(d => (
             <View key={d.id} style={S.card} testID="demo-row">
               <Text style={S.name}>{d.businessName}</Text>
               <Text style={S.meta}>
@@ -136,7 +156,8 @@ const DemoRequestsScreen: React.FC = () => {
                 </Pressable>
               </View>
             </View>
-          ))
+          ))}
+          </>
         )}
       </ScrollView>
     </SafeAreaView>

@@ -23,7 +23,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AdminScreenHeader } from '../../../components/admin/AdminUI';
+import { AdminErrorState, AdminInlineError, AdminScreenHeader } from '../../../components/admin/AdminUI';
 import PlanTermsSheet from '../../../components/PlanTermsSheet';
 import type { PlanTerms } from '../../../networks/billing/superAdminNetwork';
 import {
@@ -54,6 +54,9 @@ const LaunchQueuesScreen: React.FC = () => {
   const [rows, setRows] = useState<TrialRow[]>([]);
   const [counts, setCounts] = useState<TrialCounts | null>(null);
   const [loading, setLoading] = useState(true);
+  // Why the last load failed. Said on the screen, not in an alert: with no
+  // rows, an alert left "Nothing in this queue." behind it, which read as fact.
+  const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [terms, setTerms] = useState<TrialRow | null>(null);
   const [rejecting, setRejecting] = useState<TrialRow | null>(null);
@@ -71,8 +74,9 @@ const LaunchQueuesScreen: React.FC = () => {
       ]);
       setRows(list.items);
       setCounts(c);
+      setError('');
     } catch (e) {
-      Alert.alert('Could not load the queue', (e as Error).message);
+      setError((e as Error).message);
     } finally {
       setLoading(false);
     }
@@ -86,8 +90,9 @@ const LaunchQueuesScreen: React.FC = () => {
         if (!live) return;
         setRows(list.items);
         setCounts(c);
+        setError('');
       })
-      .catch(e => live && Alert.alert('Could not load the queue', (e as Error).message))
+      .catch(e => live && setError((e as Error).message))
       .finally(() => live && setLoading(false));
     return () => {
       live = false;
@@ -148,6 +153,10 @@ const LaunchQueuesScreen: React.FC = () => {
             style={[S.tab, tab === t.key && S.tabOn]}
             onPress={() => {
               setLoading(true);
+              // The last tab's rows must not stand in for this one's if its
+              // load fails: their buttons would act as this tab's decision.
+              setRows([]);
+              setError('');
               setTab(t.key);
             }}
           >
@@ -173,10 +182,21 @@ const LaunchQueuesScreen: React.FC = () => {
       >
         {loading && rows.length === 0 ? (
           <ActivityIndicator color={colors.primary} />
+        ) : error && rows.length === 0 ? (
+          <AdminErrorState
+            title="Could not load the queue"
+            message={error}
+            onRetry={() => {
+              setLoading(true);
+              void load();
+            }}
+          />
         ) : rows.length === 0 ? (
           <Text style={S.empty}>Nothing in this queue.</Text>
         ) : (
-          rows.map(r => (
+          <>
+          {error ? <AdminInlineError message={error} onRetry={() => void load()} /> : null}
+          {rows.map(r => (
             <View key={`${r.companyId}-${r.submissionId ?? ''}`} style={S.card} testID="queue-row">
               <Text style={S.name}>{r.companyName}</Text>
               <Text style={S.meta}>
@@ -223,7 +243,8 @@ const LaunchQueuesScreen: React.FC = () => {
                 )}
               </View>
             </View>
-          ))
+          ))}
+          </>
         )}
       </ScrollView>
 

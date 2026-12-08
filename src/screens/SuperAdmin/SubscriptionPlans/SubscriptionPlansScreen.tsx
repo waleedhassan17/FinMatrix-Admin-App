@@ -18,7 +18,7 @@ import { useNavigation } from '@react-navigation/native';
 
 import { useAppDispatch, useAppSelector } from '../../../hooks/useReduxHooks';
 import { THEME, statusStyle } from '../../../theme';
-import { AdminScreenHeader } from '../../../components/admin/AdminUI';
+import { AdminErrorState, AdminScreenHeader } from '../../../components/admin/AdminUI';
 import SubscriptionsPanel from './SubscriptionsPanel';
 import EditPlanSheet from './EditPlanSheet';
 import type { SubscriptionPlan } from '../../../models/superAdminModel';
@@ -279,18 +279,11 @@ const SubscriptionPlansScreen: React.FC = () => {
         </View>
       ) : hasFailed ? (
         <View style={S.centered}>
-          <Feather name="alert-circle" size={28} color={colors.danger} />
-          <Text style={S.errorTitle}>Could not load plans</Text>
-          <Text style={S.errorBody}>
-            {plansError || 'The plan catalogue is defined on the server and could not be read.'}
-          </Text>
-          <TouchableOpacity
-            onPress={() => dispatch(loadPlans())}
-            style={S.retryBtn}
-            accessibilityRole="button"
-          >
-            <Text style={S.retryBtnText}>Try again</Text>
-          </TouchableOpacity>
+          <AdminErrorState
+            title="Could not load plans"
+            message={plansError || 'The plan catalogue is defined on the server and could not be read.'}
+            onRetry={() => void dispatch(loadPlans())}
+          />
         </View>
       ) : displayPlans.length === 0 ? (
         <View style={S.centered}>
@@ -385,14 +378,6 @@ const S = StyleSheet.create({
     textAlign: 'center',
     paddingHorizontal: spacing.xl,
   },
-  retryBtn: {
-    marginTop: spacing.xs,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.md,
-    backgroundColor: colors.primary,
-  },
-  retryBtnText: { ...typography.labelMd, color: colors.surface },
 
   listContent: { padding: spacing.md, gap: spacing.md, paddingBottom: 30 },
   tierHeading: {

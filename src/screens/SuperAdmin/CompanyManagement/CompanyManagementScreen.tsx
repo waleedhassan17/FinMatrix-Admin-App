@@ -36,6 +36,7 @@ import {
   AdminScreenHeader,
   AdminEmptyState,
   AdminErrorState,
+  AdminInlineError,
   FilterChip,
 } from '../../../components/admin/AdminUI';
 
@@ -673,7 +674,7 @@ const CompanyManagementScreen: React.FC = () => {
           <ActivityIndicator size="large" color={colors.primary} />
           <Text style={S.loadingText}>Loading companies...</Text>
         </View>
-      ) : error ? (
+      ) : error && companies.length === 0 ? (
         <AdminErrorState
           title="Could not load companies"
           message={error}
@@ -681,6 +682,11 @@ const CompanyManagementScreen: React.FC = () => {
         />
       ) : (
         <FlatList
+          // A refresh or a next page that failed keeps the companies already
+          // listed; it used to replace the whole list with the error.
+          ListHeaderComponent={
+            error ? <AdminInlineError message={error} onRetry={onRefresh} /> : null
+          }
           data={companies}
           keyExtractor={item => item.id}
           renderItem={({ item }) => (

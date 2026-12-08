@@ -28,8 +28,16 @@ import BaseNavigator from '../../navigators/BaseNavigator';
 import SuperAdminNavigator from '../../navigators/SuperAdminNavigator';
 import SplashOverlay from '../../screens/Splash/SplashScreen';
 import NotAuthorizedScreen from './NotAuthorizedScreen';
+import ConnectionBanner from '../shared/ConnectionBanner';
+import { startConnectivity } from '../../services/connectivity';
+import { useOnReconnect } from '../../hooks/useConnection';
+import { useSessionRecheck } from '../../hooks/useSessionRecheck';
 
-import { bootstrapSession, selectIsAppReady } from './appContainerSlice';
+import {
+  bootstrapSession,
+  selectIsAppReady,
+  selectSessionUnverified,
+} from './appContainerSlice';
 import {
   selectIsAuthenticated,
   selectUser,
@@ -67,14 +75,29 @@ export const AppContainer: React.FC = () => {
   const isAppReady = useAppSelector(selectIsAppReady);
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
   const user = useAppSelector(selectUser);
+  const sessionUnverified = useAppSelector(selectSessionUnverified);
   const [showSplash, setShowSplash] = React.useState(!splashHasPlayed);
+  // The connection strip's height while it shows, so toasts sit below it.
+  const [bannerHeight, setBannerHeight] = React.useState(0);
 
   // ─── Session restore on cold start (Consultant_Mobile fetchMe pattern):
   // stored token → GET /auth/me refreshes the user and the app opens on
   // the console; missing/invalid token → sign-in. Sets isAppReady when done.
   useEffect(() => {
+    startConnectivity();
     dispatch(bootstrapSession());
   }, [dispatch]);
+
+  // ─── Opened offline on the saved session: when the connection returns,
+  // confirm it with /auth/me so a role change made meanwhile arrives — and a
+  // session FinMatrix ended meanwhile is closed.
+  useOnReconnect(() => {
+    if (sessionUnverified) dispatch(bootstrapSession());
+  });
+
+  // ─── Opened on the saved session while ONLINE (/auth/me slow, a 5xx, a
+  // 429): no reconnect will come, so check again on a timer and on foreground.
+  useSessionRecheck(sessionUnverified, () => dispatch(bootstrapSession()));
 
   // ─── Session-expired bridge: when the axios 401-refresh flow gives up it
   // has already cleared the stored tokens; this handler resets the store so
@@ -128,16 +151,19 @@ export const AppContainer: React.FC = () => {
     <SafeAreaProvider>
       <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
       <View style={styles.container}>
-        {isAppReady ? (
-          <NavigationContainer ref={navigationRef} linking={linking}>
-            {renderNavigator()}
-          </NavigationContainer>
-        ) : (
-          // Session restore still in flight after the splash finished.
-          <View style={styles.loading}>
-            <ActivityIndicator size="large" color={colors.actionGreen} />
-          </View>
-        )}
+        {/* "No internet connection" above every screen, signed in or not. */}
+        <ConnectionBanner onHeightChange={setBannerHeight}>
+          {isAppReady ? (
+            <NavigationContainer ref={navigationRef} linking={linking}>
+              {renderNavigator()}
+            </NavigationContainer>
+          ) : (
+            // Session restore still in flight after the splash finished.
+            <View style={styles.loading}>
+              <ActivityIndicator size="large" color={colors.actionGreen} />
+            </View>
+          )}
+        </ConnectionBanner>
         {showSplash && (
           <SplashOverlay
             onFinish={() => {
@@ -147,7 +173,7 @@ export const AppContainer: React.FC = () => {
           />
         )}
       </View>
-      <Toast />
+      <Toast {...(bannerHeight > 0 ? { topOffset: bannerHeight + 8 } : {})} />
     </SafeAreaProvider>
   );
 };

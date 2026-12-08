@@ -34,7 +34,7 @@ import { useAppDispatch, useAppSelector } from '../../hooks/useReduxHooks';
 import { THEME } from '../../theme';
 import PlanTermsSheet from '../../components/PlanTermsSheet';
 import type { PlanTerms } from '../../networks/billing/superAdminNetwork';
-import { AdminScreenHeader, DataTableRow } from '../../components/admin/AdminUI';
+import { AdminInlineError, AdminScreenHeader, DataTableRow } from '../../components/admin/AdminUI';
 import { Alert } from '../../utils/alert';
 import { companyStatusLabel, isUnsubmitted } from '../../utils/companyStatus';
 import { getAllCompaniesAPI } from '../../networks/billing/superAdminNetwork';
@@ -192,7 +192,9 @@ const SuperAdminDashboardScreen: React.FC = () => {
               <Text style={S.cardSub}>
                 {queue.status === 'loading'
                   ? 'Loading…'
-                  : queue.total > 0
+                  : queue.status === 'failed' && queue.items.length === 0
+                    ? 'The queue could not be checked'
+                    : queue.total > 0
                     ? `${queue.total} ${queue.total === 1 ? 'company is' : 'companies are'} waiting for a decision`
                     : 'Nothing is waiting for a decision'}
               </Text>
@@ -206,12 +208,11 @@ const SuperAdminDashboardScreen: React.FC = () => {
 
           {queue.status === 'loading' ? (
             <ActivityIndicator color={colors.primary} style={S.loader} />
-          ) : queue.status === 'failed' ? (
-            <View style={S.inlineState}>
-              <Text style={S.errorText}>{queue.error}</Text>
-              <TouchableOpacity onPress={loadQueue} accessibilityRole="button">
-                <Text style={S.link}>Try again</Text>
-              </TouchableOpacity>
+          ) : queue.status === 'failed' && queue.items.length === 0 ? (
+            // Never "All caught up" on a failed load. A refresh that fails
+            // keeps the companies already listed.
+            <View style={S.inlineError}>
+              <AdminInlineError message={queue.error} onRetry={() => void loadQueue()} />
             </View>
           ) : queue.items.length === 0 ? (
             <View style={S.inlineState}>
@@ -261,11 +262,8 @@ const SuperAdminDashboardScreen: React.FC = () => {
         {/* 2 ── Where things stand ────────────────────────────────── */}
         {statsError && !stats ? (
           <View style={S.card}>
-            <View style={S.inlineState}>
-              <Text style={S.errorText}>{statsError}</Text>
-              <TouchableOpacity onPress={() => dispatch(loadPlatformStats())} accessibilityRole="button">
-                <Text style={S.link}>Try again</Text>
-              </TouchableOpacity>
+            <View style={S.inlineError}>
+              <AdminInlineError message={statsError} onRetry={() => void dispatch(loadPlatformStats())} />
             </View>
           </View>
         ) : (
@@ -368,7 +366,7 @@ const S = StyleSheet.create({
     padding: spacing.md,
   },
   muted: { ...typography.bodySm, color: colors.textSecondary, flex: 1 },
-  errorText: { ...typography.bodySm, color: colors.danger, flex: 1 },
+  inlineError: { paddingHorizontal: spacing.md },
 
   queueRow: {
     flexDirection: 'row',
