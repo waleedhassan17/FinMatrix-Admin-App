@@ -14,9 +14,12 @@ module.exports = {
   // expo/virtual/env (ESM), which must be transformed too.
   // AsyncStorage has no native module under Jest; the package ships an
   // in-memory mock for exactly this (react-native-async-storage docs, "Jest").
+  // NetInfo is a native module too; its package ships a Jest mock.
   moduleNameMapper: {
     '^@react-native-async-storage/async-storage$':
       '@react-native-async-storage/async-storage/jest/async-storage-mock',
+    '^@react-native-community/netinfo$':
+      '@react-native-community/netinfo/jest/netinfo-mock.js',
   },
   transformIgnorePatterns: [
     'node_modules/(?!((jest-)?react-native|@react-native(-community)?|@reduxjs/toolkit|immer|redux|react-redux|reselect|expo)/)',

@@ -31,6 +31,10 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { THEME, statusStyle } from '../../theme';
+import { useConnection, useOnReconnect } from '../../hooks/useConnection';
+import { retryNow } from '../../services/connectivity';
+import { CONNECTION } from '../../config/connectionStrings';
+import { OFFLINE_MESSAGE } from '../../networks/network/networkErrors';
 
 const { colors, spacing, radius, shadows, typography } = THEME;
 
@@ -287,22 +291,106 @@ export const FilterChip: React.FC<{
  * error state at all -- a failure there rendered the empty state, which is
  * indistinguishable from "nothing to review".
  */
+/**
+ * Which connection problem a failed load is about, if any: the phone is
+ * offline, FinMatrix isn't answering, or neither (a real refusal). Read from
+ * the live connection and from the message, since the slices keep only the
+ * message their network function threw.
+ */
+export const useConnectionProblem = (message: string | null | undefined): 'offline' | 'unreachable' | null => {
+  const connection = useConnection();
+  if (!message) return null;
+  if (connection === 'offline' || message === OFFLINE_MESSAGE) return 'offline';
+  // Both words promise a reload on reconnect, kept only while the connection
+  // is down: one call that got no answer while FinMatrix still answers its
+  // health check keeps its own message and Try again.
+  if (connection === 'unreachable') return 'unreachable';
+  return null;
+};
+
+/**
+ * A load that failed. When the connection is the reason it says so ("You're
+ * offline", not a red error), and with `onRetry` it reloads by itself the
+ * moment the connection returns: the screen needs no wiring of its own.
+ */
 export const AdminErrorState: React.FC<{
   title?: string;
   message: string;
   onRetry?: () => void;
-}> = ({ title = 'Something went wrong', message, onRetry }) => (
-  <View style={AU.stateWrap}>
-    <Feather name="alert-circle" size={28} color={THEME.colors.danger} />
-    <Text style={AU.stateTitle}>{title}</Text>
-    <Text style={AU.stateBody}>{message}</Text>
-    {onRetry ? (
-      <TouchableOpacity onPress={onRetry} style={AU.stateBtn} accessibilityRole="button">
-        <Text style={AU.stateBtnText}>Try again</Text>
+}> = ({ title = 'Something went wrong', message, onRetry }) => {
+  const problem = useConnectionProblem(message);
+  useOnReconnect(() => {
+    onRetry?.();
+  });
+  if (problem) {
+    const offline = problem === 'offline';
+    return (
+      <View style={AU.stateWrap} accessibilityRole="alert" testID="offline-state">
+        <Feather name={offline ? 'wifi-off' : 'cloud-off'} size={28} color={THEME.colors.textSecondary} />
+        <Text style={AU.stateTitle}>{offline ? CONNECTION.offlineTitle : CONNECTION.unreachableTitle}</Text>
+        <Text style={AU.stateBody}>{offline ? CONNECTION.offlineBody : CONNECTION.unreachableBody}</Text>
+        {onRetry ? (
+          <TouchableOpacity
+            onPress={() => {
+              void retryNow();
+              onRetry();
+            }}
+            style={AU.stateBtn}
+            accessibilityRole="button"
+          >
+            <Text style={AU.stateBtnText}>{CONNECTION.tryAgain}</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+    );
+  }
+  return (
+    <View style={AU.stateWrap}>
+      <Feather name="alert-circle" size={28} color={THEME.colors.danger} />
+      <Text style={AU.stateTitle}>{title}</Text>
+      <Text style={AU.stateBody}>{message}</Text>
+      {onRetry ? (
+        <TouchableOpacity onPress={onRetry} style={AU.stateBtn} accessibilityRole="button">
+          <Text style={AU.stateBtnText}>{CONNECTION.tryAgain}</Text>
+        </TouchableOpacity>
+      ) : null}
+    </View>
+  );
+};
+
+/**
+ * A section that could not load, inside a card: one line and Try again. A
+ * dropped connection is said as such, not in red, and the section loads by
+ * itself when the connection returns.
+ */
+export const AdminInlineError: React.FC<{ message: string; onRetry: () => void }> = ({ message, onRetry }) => {
+  const problem = useConnectionProblem(message);
+  useOnReconnect(onRetry);
+  return (
+    <View style={AU.inline} accessibilityRole={problem ? undefined : 'alert'}>
+      {problem ? (
+        <Feather name={problem === 'offline' ? 'wifi-off' : 'cloud-off'} size={16} color={THEME.colors.textSecondary} />
+      ) : null}
+      <Text style={[AU.inlineText, problem ? null : AU.inlineDanger]}>
+        {problem === 'offline'
+          ? CONNECTION.sectionOffline
+          : problem === 'unreachable'
+            ? CONNECTION.sectionUnreachable
+            : message}
+      </Text>
+      <TouchableOpacity
+        onPress={() => {
+          if (problem) void retryNow();
+          onRetry();
+        }}
+        accessibilityRole="button"
+        hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
+      >
+        <Text style={AU.inlineLink}>{CONNECTION.tryAgain}</Text>
       </TouchableOpacity>
-    ) : null}
-  </View>
-);
+    </View>
+  );
+};
 
 /** Genuinely nothing to show -- distinct from a failure, on purpose. */
 export const AdminEmptyState: React.FC<{
@@ -362,4 +450,13 @@ const AU = StyleSheet.create({
     backgroundColor: THEME.colors.primary,
   },
   stateBtnText: { ...THEME.typography.labelMd, color: THEME.colors.neutral0 },
+  inline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: THEME.spacing.sm,
+    paddingVertical: THEME.spacing.md,
+  },
+  inlineText: { ...THEME.typography.bodySm, color: THEME.colors.textSecondary, flex: 1 },
+  inlineDanger: { color: THEME.colors.danger },
+  inlineLink: { ...THEME.typography.labelMd, color: THEME.colors.primary },
 });

@@ -9,6 +9,8 @@ export interface SignInSliceState {
   username: string;
   password: string;
   error: string;
+  /** The refusal's code: OFFLINE / UNREACHABLE when FinMatrix never answered. */
+  errorCode: string | null;
   status: 'idle' | 'loading' | 'failed';
 }
 
@@ -17,6 +19,7 @@ const initialState: SignInSliceState = {
   username: '',
   password: '',
   error: '',
+  errorCode: null,
   status: 'idle',
 };
 
@@ -35,6 +38,7 @@ export const signInSlice = createAppSlice({
     }),
     clearSignInError: create.reducer(state => {
       state.error = '';
+      state.errorCode = null;
     }),
     resetSignInForm: create.reducer(state => {
       state.email = '';
@@ -73,15 +77,18 @@ export const signInSlice = createAppSlice({
         pending: state => {
           state.status = 'loading';
           state.error = '';
+          state.errorCode = null;
         },
         fulfilled: (state, _action) => {
           state.status = 'idle';
           state.error = '';
+          state.errorCode = null;
         },
         rejected: (state, action) => {
           state.status = 'failed';
-          const payload = action.payload as { message?: string } | undefined;
+          const payload = action.payload as { message?: string; code?: string } | undefined;
           state.error = payload?.message ?? action.error.message ?? 'Sign in failed';
+          state.errorCode = payload?.code ?? null;
         },
       },
     ),
@@ -94,6 +101,7 @@ export const signInSlice = createAppSlice({
     selectSignInPassword: state => state.password,
     selectSignInStatus: state => state.status,
     selectSignInError: state => state.error,
+    selectSignInErrorCode: state => state.errorCode,
   },
 });
 
@@ -112,4 +120,5 @@ export const {
   selectSignInPassword,
   selectSignInStatus,
   selectSignInError,
+  selectSignInErrorCode,
 } = signInSlice.selectors;

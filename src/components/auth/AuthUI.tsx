@@ -319,18 +319,21 @@ export const AuthNotice: React.FC<{
   tone?: AuthTone;
   message: string;
   title?: string;
+  /** Overrides the tone's icon when the tone's default would mislead. */
+  icon?: FeatherName;
   onDismiss?: () => void;
   style?: StyleProp<ViewStyle>;
-}> = ({ tone = 'info', message, title, onDismiss, style }) => {
+}> = ({ tone = 'info', message, title, icon: iconOverride, onDismiss, style }) => {
   const t = AUTH.status[tone];
   const icon: FeatherName =
-    tone === 'error'
+    iconOverride ??
+    (tone === 'error'
       ? 'alert-circle'
       : tone === 'warning'
       ? 'clock'
       : tone === 'success'
       ? 'check-circle'
-      : 'info';
+      : 'info');
   return (
     <View
       style={[s.notice, { backgroundColor: t.bg, borderColor: t.border }, style]}

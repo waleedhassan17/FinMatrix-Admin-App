@@ -26,12 +26,16 @@ import {
   selectSignInEmail,
   selectSignInPassword,
   selectSignInStatus,
-  selectSignInError
+  selectSignInError,
+  selectSignInErrorCode,
 } from './signInSlice';
 import { validateSignIn } from '../../../models/authModel';
 import { clearTokens } from '../../../utils/storageUtils';
 import type { RootStackParamList } from '../../../types';
 import { THEME } from '../../../theme';
+import { OFFLINE_CODE, TIMEOUT_MESSAGE, UNREACHABLE_CODE } from '../../../networks/network/networkErrors';
+import { useOnReconnect } from '../../../hooks/useConnection';
+import { CONNECTION } from '../../../config/connectionStrings';
 
 // Design-system tokens (see src/theme/theme.ts).
 const { colors } = THEME;
@@ -56,6 +60,27 @@ const SignInScreen: React.FC<Props> = ({ navigation }) => {
   const password = useAppSelector(selectSignInPassword);
   const status = useAppSelector(selectSignInStatus);
   const signInError = useAppSelector(selectSignInError);
+  const signInErrorCode = useAppSelector(selectSignInErrorCode);
+  const connectionTitle =
+    signInErrorCode === OFFLINE_CODE
+      ? CONNECTION.offline
+      : signInErrorCode === UNREACHABLE_CODE
+        ? CONNECTION.unreachable
+        : null;
+  // The title already says what happened; the body says what to do. A timeout
+  // keeps its own sentence, which says FinMatrix was slow rather than gone.
+  const connectionMessage =
+    signInError === TIMEOUT_MESSAGE
+      ? signInError
+      : signInErrorCode === OFFLINE_CODE
+        ? CONNECTION.signInOfflineBody
+        : CONNECTION.signInUnreachableBody;
+
+  // A "No internet connection" notice from a try made offline is stale once
+  // the connection is back. Other refusals stay.
+  useOnReconnect(() => {
+    if (connectionTitle) dispatch(clearSignInError());
+  });
 
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   // Set when the credentials were valid but the account is not a console
@@ -138,7 +163,16 @@ const SignInScreen: React.FC<Props> = ({ navigation }) => {
         />
       }>
       <Animated.View style={{ transform: [{ translateX: shakeAnim }] }}>
-        {notice ? (
+        {!gateError && signInError && connectionTitle ? (
+          // FinMatrix never answered: the details were not wrong, the
+          // connection was. Say so, in the warning tone, not as a refusal.
+          <AuthNotice
+            tone="warning"
+            icon={signInErrorCode === OFFLINE_CODE ? 'wifi-off' : 'cloud-off'}
+            title={connectionTitle}
+            message={connectionMessage}
+          />
+        ) : notice ? (
           <AuthNotice tone="error" title="Authentication failed" message={notice} />
         ) : null}
 

@@ -24,7 +24,9 @@ import { Feather } from '@expo/vector-icons';
 
 import { useAppDispatch, useAppSelector } from '../../../hooks/useReduxHooks';
 import { THEME, statusStyle, CHART_SERIES } from '../../../theme';
-import { AdminScreenHeader } from '../../../components/admin/AdminUI';
+import { AdminErrorState, AdminScreenHeader, useConnectionProblem } from '../../../components/admin/AdminUI';
+import { CONNECTION } from '../../../config/connectionStrings';
+import { useOnReconnect } from '../../../hooks/useConnection';
 
 // Design-system tokens (see src/theme/theme.ts).
 const { colors, radius, shadows, spacing, typography } = THEME;
@@ -338,6 +340,14 @@ const RevenueAnalyticsScreen: React.FC = () => {
 
   const loading =
     (statsStatus === 'loading' || revLoading) && !refreshing && !revenue;
+  // "Offline" only when the connection is why; any other failure is "Out of
+  // date" — the badge used to say Offline for a 500.
+  const revProblem = useConnectionProblem(revError);
+  // Figures still on screen from an earlier load refresh themselves once the
+  // connection is back (with nothing loaded, AdminErrorState does it).
+  useOnReconnect(() => {
+    if (revError && revenue) void loadRevenue();
+  });
 
   return (
     <SafeAreaView style={S.root} edges={['top']}>
@@ -368,7 +378,7 @@ const RevenueAnalyticsScreen: React.FC = () => {
               ]}
             />
             <Text style={S.headerBadgeText}>
-              {revError ? 'Offline' : 'Live'}
+              {!revError ? 'Live' : revProblem === 'offline' ? 'Offline' : 'Out of date'}
             </Text>
           </View>
         }
@@ -379,6 +389,9 @@ const RevenueAnalyticsScreen: React.FC = () => {
           <ActivityIndicator size="large" color={colors.primary} />
           <Text style={S.loaderText}>Loading platform financials…</Text>
         </View>
+      ) : !revenue && revError ? (
+        // Nothing loaded yet: no Rs 0 figures under a warning, just why.
+        <AdminErrorState title="Revenue could not be loaded" message={revError} onRetry={loadAll} />
       ) : (
         <ScrollView
           contentContainerStyle={[S.content, { paddingBottom: insets.bottom + 20 }]}
@@ -392,7 +405,13 @@ const RevenueAnalyticsScreen: React.FC = () => {
               <Feather name="alert-triangle" size={16} color={colors.danger} />
               <View style={S.errorBannerText}>
                 <Text style={S.errorBannerTitle}>Revenue is out of date</Text>
-                <Text style={S.errorBannerBody}>{revError}</Text>
+                <Text style={S.errorBannerBody}>
+                  {revProblem === 'offline'
+                    ? `${CONNECTION.offline}. Showing what was loaded last.`
+                    : revProblem
+                      ? `${CONNECTION.unreachable}. Showing what was loaded last.`
+                      : revError}
+                </Text>
               </View>
               <TouchableOpacity onPress={loadRevenue} accessibilityRole="button">
                 <Text style={S.errorBannerAction}>Retry</Text>
