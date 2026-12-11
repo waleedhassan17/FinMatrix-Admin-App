@@ -7,6 +7,7 @@ import { clearIntentionalSignOut } from '../../utils/authEvents';
 import { connectivityCodeFor, isConnectivityError } from '../network/networkErrors';
 import { userResponseSerializer } from '../../serializers/authSerializer';
 import { normalizePkPhone } from '../../utils/phone';
+import { deviceInfo } from '../../utils/deviceInfo';
 
 // ─── Types ────────────────────────────────────────────
 
@@ -76,6 +77,8 @@ export const authLogin = async ({
       // staff or rider account typed in here is refused with WRONG_PORTAL
       // before any token is issued.
       portal: 'admin',
+      // Names this phone in the account's list of signed-in devices.
+      device: deviceInfo(),
     });
     const responseData = response.data?.data ?? response.data;
     const { user: backendUser, tokens, companyId, companyStatus, companyType, features, subscription } = responseData;
