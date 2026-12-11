@@ -26,7 +26,8 @@ const run = async () => {
   return { action: action as any, types };
 };
 
-const failure = (status?: number, code?: string) => Object.assign(new Error('x'), { status, code });
+const failure = (status?: number, code?: string, sessionEnded?: boolean) =>
+  Object.assign(new Error('x'), { status, code, sessionEnded });
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -60,12 +61,20 @@ describe('bootstrapSession', () => {
     expect(action.payload.unverified).toBe(true);
   });
 
-  it('signs out when FinMatrix refuses the session (401)', async () => {
-    me.mockRejectedValueOnce(failure(401, 'UNAUTHORIZED'));
+  it('signs out when FinMatrix refuses the session (its refresh was refused)', async () => {
+    me.mockRejectedValueOnce(failure(401, 'INVALID_TOKEN', true));
     const { action, types } = await run();
     expect(types).toContain('auth/signOut');
     expect(clearTokens).toHaveBeenCalled();
     expect(action.payload.unverified).toBe(false);
+  });
+
+  it('keeps the session on a 401 page that did not come from FinMatrix', async () => {
+    me.mockRejectedValueOnce(failure(401));
+    const { action, types } = await run();
+    expect(types).not.toContain('auth/signOut');
+    expect(clearTokens).not.toHaveBeenCalled();
+    expect(action.payload.unverified).toBe(true);
   });
 
   it('refreshes the user on success, with a bounded wait', async () => {

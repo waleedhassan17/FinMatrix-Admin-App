@@ -85,11 +85,28 @@ describe('401 refresh on a bad connection', () => {
   it('ends the session when the server refuses the refresh', async () => {
     refresh.mockRejectedValueOnce({
       isAxiosError: true,
-      response: { status: 401, data: { error: { code: 'UNAUTHORIZED', message: 'Invalid or expired refresh token' } } },
+      response: { status: 401, data: { success: false, error: { code: 'INVALID_TOKEN', message: 'Invalid or expired refresh token' } } },
     });
-    await expect(onError(expired())).rejects.toBeTruthy();
+    const err: any = await onError(expired()).catch(e => e);
+    expect(err.sessionEnded).toBe(true);
     expect(clearTokens).toHaveBeenCalled();
     expect(emitSessionExpired).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a captive portal answering 200 with its own page', () => refresh.mockResolvedValueOnce({ data: '<html>Sign in to Wi-Fi</html>' })],
+    ['a proxy answering 403 with HTML', () => refresh.mockRejectedValueOnce({ isAxiosError: true, response: { status: 403, data: '<html>Forbidden</html>' } })],
+  ])('keeps the session when the refresh gets %s', async (_label, arrange) => {
+    arrange();
+    await expect(onError(expired())).rejects.toBeTruthy();
+    expect(clearTokens).not.toHaveBeenCalled();
+    expect(emitSessionExpired).not.toHaveBeenCalled();
+  });
+
+  it('gives the refresh call a time limit', async () => {
+    refresh.mockRejectedValueOnce(Object.assign(new Error('timeout'), { isAxiosError: true, code: 'ECONNABORTED', response: undefined }));
+    await expect(onError(expired())).rejects.toBeTruthy();
+    expect(refresh.mock.calls[0][2]).toEqual({ timeout: 15_000 });
   });
 
   it('retries the request with the new token after a good refresh', async () => {

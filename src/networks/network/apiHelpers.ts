@@ -109,19 +109,35 @@ const processQueue = (error: any, token: string | null = null) => {
   failedQueue = [];
 };
 
+/** How long a refresh may take; with no limit an unanswered one held every request. */
+const REFRESH_TIMEOUT_MS = 15_000;
+
 /**
- * A refresh the server REFUSED (the session is over) versus one that never got
- * an answer (no network, a timeout, the API down or busy). Only a refusal may
- * end the session: a dropped signal while the token renewed used to sign the
- * administrator out.
+ * FinMatrix's own error body, `{ success: false, error: { code } }`. A Wi-Fi
+ * sign-in page, a proxy or a carrier's page never sends one.
+ */
+const isFinMatrixError = (data: unknown): boolean =>
+  typeof (data as { error?: { code?: unknown } } | null)?.error?.code === 'string';
+
+/**
+ * A refresh FinMatrix REFUSED (the session is over) versus one that never got
+ * an answer, or got one from something other than FinMatrix. Only FinMatrix
+ * saying no may end the session: a 400/401/403 in its own error body. A
+ * dropped signal while the token renewed, or a captive portal's page, used to
+ * sign the administrator out.
  */
 const refusedRefresh = (e: any): boolean => {
   if (e?.refreshRefused) return true;
   const status = e?.response?.status;
-  return status === 400 || status === 401 || status === 403;
+  return (status === 400 || status === 401 || status === 403) && isFinMatrixError(e?.response?.data);
 };
 
 const refusal = (message: string): Error => Object.assign(new Error(message), { refreshRefused: true });
+
+/** Marks the error callers get when FinMatrix ended the session (the boot check reads it). */
+const markSessionEnded = (e: unknown): void => {
+  if (e && typeof e === 'object') Object.assign(e, { sessionEnded: true });
+};
 
 /** Answered requests mean FinMatrix is reachable; unanswered ones get checked. */
 const reportOutcome = (error: AxiosError | null) => {
@@ -197,12 +213,17 @@ api.interceptors.response.use(
           // Nothing to ask: keep the session and report the phone offline.
           throw offlineRequestError(originalRequest);
         }
-        const { data } = await axios.post(`${API_BASE_URL}/auth/refresh-token`, {
-          refreshToken,
-        });
+        const { data } = await axios.post(
+          `${API_BASE_URL}/auth/refresh-token`,
+          { refreshToken },
+          { timeout: REFRESH_TIMEOUT_MS },
+        );
         const pair = data?.data ?? data;
         if (!pair?.accessToken || !pair?.refreshToken) {
-          throw refusal('No token in refresh response');
+          // Not FinMatrix's answer (a Wi-Fi sign-in page answers 200 with its
+          // own HTML): the request may never have reached FinMatrix, so the
+          // session is kept and this fails as unreachable.
+          throw Object.assign(new Error(UNREACHABLE_MESSAGE), { code: UNREACHABLE_CODE });
         }
         const newAccess = pair.accessToken;
         const newRefresh = pair.refreshToken;
@@ -211,6 +232,7 @@ api.interceptors.response.use(
         originalRequest.headers.Authorization = `Bearer ${newAccess}`;
         return api(originalRequest);
       } catch (refreshError) {
+        if (refusedRefresh(refreshError)) markSessionEnded(refreshError);
         processQueue(refreshError, null);
         if (!refusedRefresh(refreshError)) {
           // The refresh never got an answer, or the API is down or busy. The
