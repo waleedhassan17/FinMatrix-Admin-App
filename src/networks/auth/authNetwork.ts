@@ -148,6 +148,8 @@ export type AuthMeError = Error & {
   status?: number;
   /** OFFLINE / UNREACHABLE for a dropped connection, else the server's code. */
   code?: string;
+  /** FinMatrix refused the token refresh: the one reason the bootstrap signs out. */
+  sessionEnded?: boolean;
 };
 
 export const authMe = async (opts: { timeout?: number } = {}) => {
@@ -164,6 +166,7 @@ export const authMe = async (opts: { timeout?: number } = {}) => {
     const err: AuthMeError = new Error(extractErrorMessage(e));
     err.status = e?.response?.status;
     err.code = isConnectivityError(e) ? connectivityCodeFor(e) : body?.error?.code ?? body?.code;
+    err.sessionEnded = e?.sessionEnded === true;
     throw err;
   }
 };

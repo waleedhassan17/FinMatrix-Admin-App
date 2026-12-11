@@ -101,9 +101,10 @@ export const appContainerSlice = createAppSlice({
           dispatch(setUser({ ...user, companyId: me.data.companyId ?? user.companyId }));
           return { restored: true as const, unverified: false };
         } catch (e: unknown) {
-          if ((e as AuthMeError)?.status === 401) {
-            // Refused: the session is over. (The axios client has usually
-            // cleared it already, after its refresh was refused too.)
+          if ((e as AuthMeError)?.sessionEnded) {
+            // FinMatrix refused the token refresh: the session is over. (The
+            // axios client has cleared it already.) Anything else, a captive
+            // portal's page or a proxy's 401 included, keeps the session.
             await clearTokens();
             dispatch(signOut());
             return { restored: false as const, unverified: false };
