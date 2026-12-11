@@ -32,6 +32,7 @@ import {
   UNREACHABLE_CODE,
   UNREACHABLE_MESSAGE,
 } from './networkErrors';
+import { deviceInfo } from '../../utils/deviceInfo';
 
 // ★ BACKEND BASE URL ★
 // Production by default, so a normal build is unchanged. Override to run
@@ -215,7 +216,8 @@ api.interceptors.response.use(
         }
         const { data } = await axios.post(
           `${API_BASE_URL}/auth/refresh-token`,
-          { refreshToken },
+          // Keeps this phone's row in "Signed-in devices" current (an older server drops it).
+          { refreshToken, device: deviceInfo() },
           { timeout: REFRESH_TIMEOUT_MS },
         );
         const pair = data?.data ?? data;

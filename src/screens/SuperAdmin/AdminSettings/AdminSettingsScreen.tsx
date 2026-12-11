@@ -25,6 +25,7 @@ import { runExpiryScanAPI } from '../../../networks/billing/billingNetwork';
 import { THEME, statusStyle } from '../../../theme';
 import packageJson from '../../../../package.json';
 import { AdminScreenHeader } from '../../../components/admin/AdminUI';
+import { DevicesSection } from './DevicesSection';
 
 // Design-system tokens (see src/theme/theme.ts).
 const { colors, radius, shadows, spacing, typography } = THEME;
@@ -214,6 +215,9 @@ const AdminSettingsScreen: React.FC = () => {
             isLast
           />
         </Section>
+
+        {/* Where this account is signed in; any other device signs out here. */}
+        <DevicesSection />
 
         {/* Maintenance */}
         <Section title="Maintenance">

@@ -45,6 +45,7 @@ describe('sign-in portals', () => {
       email: 'owner@x.z',
       password: 'pw',
       portal: 'admin',
+      device: expect.objectContaining({ client: 'admin-app', version: expect.any(String) }),
     });
   });
 
