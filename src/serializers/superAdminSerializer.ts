@@ -27,6 +27,7 @@ import type {
   FeatureOverrideResult,
   CompanyType,
 } from '../models/superAdminModel';
+import { einvCountry } from './einvoicingSerializer';
 
 const unwrapEnvelope = (res: any): any => res?.data ?? res;
 
@@ -156,6 +157,9 @@ export const companyDetailResponseSerializer = (res: any): CompanyDetail => {
         isEmailVerified: bool(o.isEmailVerified),
       };
     })(),
+    country: einvCountry(c.country),
+    einvoicingEnabled: nbool(c.einvoicingEnabled),
+    homeCurrency: nstr(c.homeCurrency),
   };
 };
 
@@ -186,6 +190,8 @@ export const featureOverrideResponseSerializer = (
     companyType: companyType(c.companyType),
     inventoryEnabled: nbool(c.inventoryEnabled),
     allFeaturesUnlocked: nbool(c.allFeaturesUnlocked),
+    eInvoicingEnabled: nbool(c.eInvoicingEnabled),
+    country: einvCountry(c.country),
   };
 };
 

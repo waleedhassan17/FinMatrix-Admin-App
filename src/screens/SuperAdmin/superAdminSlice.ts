@@ -289,12 +289,14 @@ export const superAdminSlice = createAppSlice({
         rejected: failAction,
         fulfilled: (state, action) => {
           endAction(state);
-          // Merge rather than refetch: the payload carries exactly the three
-          // fields the server applied.
+          // Merge rather than refetch: the payload carries exactly the fields
+          // the server applied.
           if (state.detail && state.detail.id === action.payload.id) {
             state.detail.companyType = action.payload.companyType;
             state.detail.inventoryEnabled = action.payload.inventoryEnabled;
             state.detail.allFeaturesUnlocked = action.payload.allFeaturesUnlocked;
+            state.detail.einvoicingEnabled = action.payload.eInvoicingEnabled;
+            state.detail.country = action.payload.country;
           }
         },
       },

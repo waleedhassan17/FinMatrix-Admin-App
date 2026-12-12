@@ -5,6 +5,8 @@
 // (moved verbatim from superAdminSlice — Consultant_Mobile convention:
 // models hold the shapes, slices hold the state).
 
+import type { EinvCountry } from './einvoicingModel';
+
 export interface PlatformStats {
   companies: {
     total: number;
@@ -104,6 +106,10 @@ export interface CompanyDetail {
   members: CompanyMember[];
   subscriptions: CompanySubscription[];
   owner: CompanyOwner | null;
+  // E-invoicing. Null from a server that predates it: nothing is shown.
+  country: EinvCountry | null;
+  einvoicingEnabled: boolean | null;
+  homeCurrency: string | null;
 }
 
 /**
@@ -115,6 +121,9 @@ export interface FeatureOverrideInput {
   allFeaturesUnlocked?: boolean;
   companyType?: CompanyType;
   inventoryEnabled?: boolean;
+  /** Needs the country, now or before. Not affected by the kill switch. */
+  eInvoicingEnabled?: boolean;
+  einvCountry?: EinvCountry;
 }
 
 export interface FeatureOverrideResult {
@@ -123,6 +132,9 @@ export interface FeatureOverrideResult {
   companyType: CompanyType | null;
   inventoryEnabled: boolean | null;
   allFeaturesUnlocked: boolean | null;
+  /** Null from a server that predates e-invoicing. */
+  eInvoicingEnabled: boolean | null;
+  country: EinvCountry | null;
 }
 
 /** POST /admin/payment-submissions/run-expiry-scan. */

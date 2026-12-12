@@ -501,6 +501,10 @@ const STATUS_TIER_OF: Record<string, keyof typeof STATUS_TIER> = {
   // ── danger ──
   overdue: 'danger', declined: 'danger', rejected: 'danger', failed: 'danger',
   suspended: 'danger', blocked: 'danger',
+  // ── e-invoicing (FBR / ZATCA) ──
+  issuing: 'info', awaiting_approval: 'warning', paused: 'warning',
+  cleared: 'success', cleared_warn: 'success', reported: 'success', reported_warn: 'success',
+  not_accepted: 'danger', invalid: 'danger', uncertain: 'danger',
   // ── moved on ──
   closed: 'moved', invoiced: 'moved', converted: 'moved', returned: 'moved',
 };

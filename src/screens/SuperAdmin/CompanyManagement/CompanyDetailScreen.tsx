@@ -49,7 +49,8 @@ import {
   selectCompanyDetailError,
   selectActionStatus,
 } from '../superAdminSlice';
-import type { CompanyType } from '../../../models/superAdminModel';
+import type { CompanyType, FeatureOverrideInput } from '../../../models/superAdminModel';
+import EinvoicingSection from './EinvoicingSection';
 
 const REJECT_REASONS = [
   'Incomplete documentation',
@@ -281,6 +282,15 @@ const CompanyDetailScreen: React.FC<Props> = ({ route, navigation }) => {
     [dispatch, id],
   );
 
+  // Throws, so the sheet stays open and says why (a country the books are not
+  // kept in, for one).
+  const saveEinvoicing = useCallback(
+    async (input: FeatureOverrideInput) => {
+      await dispatch(setCompanyFeatureOverride({ id, input })).unwrap();
+    },
+    [dispatch, id],
+  );
+
   // The server accepts 'suspended' but stores 'inactive'; both read as
   // inactive here so the badge and the available actions agree. A company
   // that was never submitted is 'pending': it needs the same decision.
@@ -399,6 +409,8 @@ const CompanyDetailScreen: React.FC<Props> = ({ route, navigation }) => {
             <Feather name="sliders" size={16} color={colors.primary} />
             <Text style={S.overrideBtnText}>Feature access</Text>
           </TouchableOpacity>
+
+          <EinvoicingSection company={company} onChange={saveEinvoicing} />
 
           <View style={S.card}>
             <Text style={S.cardTitle}>Members ({company.members.length})</Text>
