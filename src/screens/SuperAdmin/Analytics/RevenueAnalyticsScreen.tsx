@@ -24,7 +24,13 @@ import { Feather } from '@expo/vector-icons';
 
 import { useAppDispatch, useAppSelector } from '../../../hooks/useReduxHooks';
 import { THEME, statusStyle, CHART_SERIES } from '../../../theme';
-import { AdminErrorState, AdminScreenHeader, useConnectionProblem } from '../../../components/admin/AdminUI';
+import {
+  AdminErrorState,
+  AdminScreenHeader,
+  useConnectionProblem,
+  AdminBackButton,
+  type AdminBackNav,
+} from '../../../components/admin/AdminUI';
 import { CONNECTION } from '../../../config/connectionStrings';
 import { useOnReconnect } from '../../../hooks/useConnection';
 
@@ -239,7 +245,8 @@ const EmptyHint: React.FC<{ icon: string; text: string }> = ({ icon, text }) => 
 // ═══════════════════════════════════════════════════════
 // MAIN SCREEN
 // ═══════════════════════════════════════════════════════
-const RevenueAnalyticsScreen: React.FC = () => {
+// Opened from More, so it carries a back arrow.
+const RevenueAnalyticsScreen: React.FC<{ navigation?: AdminBackNav }> = ({ navigation }) => {
   const insets = useSafeAreaInsets();
   const dispatch = useAppDispatch();
   const [refreshing, setRefreshing] = useState(false);
@@ -355,6 +362,7 @@ const RevenueAnalyticsScreen: React.FC = () => {
 
       {/* Header */}
       <AdminScreenHeader
+        left={<AdminBackButton navigation={navigation} />}
         title="Revenue Analytics"
         subtitle="Platform financial overview"
         right={

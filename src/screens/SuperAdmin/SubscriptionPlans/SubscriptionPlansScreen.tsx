@@ -18,7 +18,11 @@ import { useNavigation } from '@react-navigation/native';
 
 import { useAppDispatch, useAppSelector } from '../../../hooks/useReduxHooks';
 import { THEME, statusStyle } from '../../../theme';
-import { AdminErrorState, AdminScreenHeader } from '../../../components/admin/AdminUI';
+import {
+  AdminErrorState,
+  AdminScreenHeader,
+  AdminBackButton,
+} from '../../../components/admin/AdminUI';
 import SubscriptionsPanel from './SubscriptionsPanel';
 import EditPlanSheet from './EditPlanSheet';
 import type { SubscriptionPlan } from '../../../models/superAdminModel';
@@ -186,6 +190,7 @@ const PlanCard: React.FC<{
 // ═══════════════════════════════════════════════════════
 // MAIN SCREEN
 // ═══════════════════════════════════════════════════════
+// Opened from More, so it carries a back arrow.
 const SubscriptionPlansScreen: React.FC = () => {
   const dispatch = useAppDispatch();
   const navigation = useNavigation();
@@ -240,6 +245,7 @@ const SubscriptionPlansScreen: React.FC = () => {
   return (
     <SafeAreaView style={S.container} edges={['top']}>
       <AdminScreenHeader
+        left={<AdminBackButton navigation={navigation} />}
         title="Subscription Plans"
         subtitle={
           WAREHOUSE_ONLY_BUILD

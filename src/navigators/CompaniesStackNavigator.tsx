@@ -24,7 +24,7 @@ import CompanyManagementScreen from '../screens/SuperAdmin/CompanyManagement/Com
 import CompanyDetailScreen from '../screens/SuperAdmin/CompanyManagement/CompanyDetailScreen';
 
 export type CompaniesStackParamList = {
-  CompanyList: { filter?: string } | undefined;
+  CompanyList: { filter?: string; label?: 'all' | 'real' | 'tester' | 'unreviewed' } | undefined;
   CompanyDetail: { id: string; name?: string };
 };
 
