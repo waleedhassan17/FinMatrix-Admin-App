@@ -1,8 +1,8 @@
 // ═══════════════════════════════════════════════════════
 // FinMatrix Admin (app) — More
 // ═══════════════════════════════════════════════════════
-// What does not need a tab of its own: demo requests and settings (and, in a
-// build that sells, payments, revenue and plans). One card of rows divided by
+// What does not need a tab of its own: users, demo requests and settings (and,
+// in a build that sells, payments, revenue and plans). One card of rows divided by
 // hairlines; a row says what waits on you, as "3 new".
 
 import React, { useCallback, useState } from 'react';
@@ -31,6 +31,7 @@ interface Row {
 }
 
 const ROWS: Row[] = [
+  { to: 'Users', icon: 'users', title: 'Users', hint: 'Suspend or reactivate a login' },
   { to: 'DemoRequests', icon: 'calendar', title: 'Demo requests', hint: 'People who asked for a walkthrough' },
   ...(BILLING_DISABLED_BUILD
     ? []
@@ -62,7 +63,7 @@ const MoreScreen: React.FC<Props> = ({ navigation }) => {
 
   return (
     <SafeAreaView style={S.container} edges={['top']}>
-      <AdminScreenHeader title="More" subtitle="Demo requests and settings" />
+      <AdminScreenHeader title="More" subtitle="Users, demo requests and settings" />
       <ScrollView contentContainerStyle={S.content}>
         <View style={S.card}>
           {ROWS.map((row, i) => (

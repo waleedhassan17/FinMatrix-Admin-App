@@ -27,11 +27,30 @@ export interface PlatformStats {
     industry: string | null;
     email: string | null;
     status: string;
+    /** Set while suspended; null when not, and from an older server. */
+    suspendedAt: string | null;
     createdAt: string;
     /** Who registered it; null from a server that predates the field. */
     ownerName: string | null;
     ownerEmail: string | null;
   }[];
+}
+
+/**
+ * A deletion waiting, running or failed. A real company or person is locked at
+ * once and deleted on purgeAfter unless someone restores it in the admin
+ * console; a tester goes at once. Null when none holds the account, and from a
+ * server that predates scheduled deletion.
+ */
+export interface DeletionSummary {
+  id: string;
+  /** scheduled, pending, backing_up, deleting or failed. */
+  status: string;
+  /** When it runs; null while it is running now. */
+  purgeAfter: string | null;
+  reason: string;
+  requestedAt: string;
+  error: string | null;
 }
 
 export interface CompanyListItem {
@@ -60,6 +79,9 @@ export interface CompanyListItem {
   isDemo: boolean;
   /** Real business, tester or not reviewed. */
   accountLabel: CompanyLabel;
+  /** Set while FinMatrix has it suspended (inactive without it: its plan ended). */
+  suspendedAt: string | null;
+  deletion: DeletionSummary | null;
 }
 
 /** The person who registered the company (its `createdBy`). */
@@ -112,6 +134,9 @@ export interface CompanyDetail {
   owner: CompanyOwner | null;
   isDemo: boolean;
   accountLabel: CompanyLabel;
+  suspendedAt: string | null;
+  suspensionReason: string | null;
+  deletion: DeletionSummary | null;
 }
 
 /**

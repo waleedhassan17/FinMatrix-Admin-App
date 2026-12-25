@@ -62,8 +62,9 @@ export const getCompanyDetailAPI = async (id: string): Promise<any> => {
 /**
  * Since launch, approving needs plan terms — a plan with an end date, or
  * `asTrial` — and the server refuses a bare `active` for a company awaiting
- * review (PLAN_REQUIRED_FOR_APPROVAL). Deactivating is a suspension; its
- * `reason` reaches the owner.
+ * review (PLAN_REQUIRED_FOR_APPROVAL). Suspending (`inactive`) takes a
+ * `reason`, which reaches the owner; reactivating a suspended company is a
+ * bare `active`, refused while a deletion is scheduled (DELETION_SCHEDULED).
  */
 export interface PlanTerms {
   plan?: string;

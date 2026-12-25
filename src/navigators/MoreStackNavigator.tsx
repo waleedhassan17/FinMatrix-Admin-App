@@ -12,6 +12,7 @@ import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 
 import MoreScreen from '../screens/SuperAdmin/More/MoreScreen';
+import UsersScreen from '../screens/SuperAdmin/Users/UsersScreen';
 import DemoRequestsScreen from '../screens/SuperAdmin/Launch/DemoRequestsScreen';
 import AdminSettingsScreen from '../screens/SuperAdmin/AdminSettings/AdminSettingsScreen';
 import PaymentSubmissionsScreen from '../screens/SuperAdmin/PaymentSubmissions/PaymentSubmissionsScreen';
@@ -21,6 +22,7 @@ import { BILLING_DISABLED_BUILD } from '../utils/featureFlags';
 
 export type MoreStackParamList = {
   MoreHome: undefined;
+  Users: undefined;
   DemoRequests: undefined;
   Settings: undefined;
   Payments: undefined;
@@ -33,6 +35,7 @@ const Stack = createNativeStackNavigator<MoreStackParamList>();
 const MoreStackNavigator: React.FC = () => (
   <Stack.Navigator id="MoreStack" screenOptions={{ headerShown: false }}>
     <Stack.Screen name="MoreHome" component={MoreScreen} />
+    <Stack.Screen name="Users" component={UsersScreen} />
     <Stack.Screen name="DemoRequests" component={DemoRequestsScreen} />
     {/* BILLING-DISABLED BUILD: nothing is sold, so there are no payments to
         verify, no revenue to chart and no plans to edit. The screens are

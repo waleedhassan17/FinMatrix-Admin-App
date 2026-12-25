@@ -149,6 +149,38 @@ describe('companyDetailResponseSerializer', () => {
       companyDetailResponseSerializer({ data: { companyType: 'warehouse' } }).companyType,
     ).toBe('warehouse');
   });
+  it('keeps the suspension and a scheduled deletion', () => {
+    const detail = companyDetailResponseSerializer({
+      data: {
+        suspendedAt: '2026-12-25T10:00:00.000Z',
+        suspensionReason: 'Scheduled for deletion: owner asked',
+        deletion: {
+          id: 'd1',
+          status: 'scheduled',
+          purgeAfter: '2027-01-24T10:00:00.000Z',
+          reason: 'Owner asked',
+          requestedAt: '2026-12-25T10:00:00.000Z',
+          error: null,
+        },
+      },
+    });
+    expect(detail.suspendedAt).toBe('2026-12-25T10:00:00.000Z');
+    expect(detail.suspensionReason).toBe('Scheduled for deletion: owner asked');
+    expect(detail.deletion).toEqual({
+      id: 'd1',
+      status: 'scheduled',
+      purgeAfter: '2027-01-24T10:00:00.000Z',
+      reason: 'Owner asked',
+      requestedAt: '2026-12-25T10:00:00.000Z',
+      error: null,
+    });
+  });
+
+  it('reads no deletion from an older server, or a malformed one', () => {
+    expect(companyDetailResponseSerializer({ data: {} }).deletion).toBeNull();
+    expect(companyDetailResponseSerializer({ data: { deletion: { status: 'scheduled' } } }).deletion).toBeNull();
+    expect(companyDetailResponseSerializer({ data: { deletion: 'x' } }).deletion).toBeNull();
+  });
 });
 
 describe('planListResponseSerializer', () => {

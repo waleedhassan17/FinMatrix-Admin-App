@@ -71,6 +71,13 @@ const texts = (root: ReactTestInstance) =>
     .map(n => [n.props.children].flat().join(''))
     .join('|');
 
+// Unmounted after each test, so the list cannot update after the test ends.
+let mounted: renderer.ReactTestRenderer | null = null;
+afterEach(() => {
+  act(() => mounted?.unmount());
+  mounted = null;
+});
+
 async function mount() {
   const store = configureStore({ reducer: { superAdmin: superAdminSlice.reducer } });
   let tree!: renderer.ReactTestRenderer;
@@ -81,6 +88,7 @@ async function mount() {
       </Provider>,
     );
   });
+  mounted = tree;
   await flush();
   return { store, root: tree.root };
 }
