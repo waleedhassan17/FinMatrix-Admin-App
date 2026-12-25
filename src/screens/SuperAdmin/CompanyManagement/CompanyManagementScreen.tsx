@@ -1,6 +1,9 @@
 // ═══════════════════════════════════════════════════════
 // FinMatrix — Company Management Screen (Super Admin)
 // ═══════════════════════════════════════════════════════
+// Labels: every company is a real business, a tester (from the testing phase)
+// or not reviewed yet. The label chips filter on it; Select picks companies
+// and a bar at the bottom marks them in one go, after a confirm.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -39,6 +42,15 @@ import {
   AdminInlineError,
   FilterChip,
 } from '../../../components/admin/AdminUI';
+import { LabelPill } from '../../../components/admin/CompanyLabel';
+import {
+  COMPANY_LABEL_TEXT,
+  isCompanyLabel,
+  labelConfirmText,
+  labelOf,
+  type CompanyLabel,
+} from '../../../models/companyLabel';
+import { setCompanyLabels } from '../../../networks/launch/applicationsNetwork';
 
 // Design-system tokens (see src/theme/theme.ts).
 const { colors, radius, shadows, spacing, typography } = THEME;
@@ -49,6 +61,9 @@ import {
   setCompaniesFilter,
   setCompaniesTrial,
   setCompaniesSearch,
+  setCompaniesLabel,
+  setCompanyLabelsLocal,
+  selectCompaniesLabel,
   selectCompanies,
   selectCompaniesTotal,
   selectCompaniesStatus,
@@ -79,6 +94,14 @@ const TRIAL_FILTERS: { label: string; value: boolean | undefined }[] = [
   { label: 'All', value: undefined },
   { label: 'On trial', value: true },
   { label: 'Never on trial', value: false },
+];
+
+// The label chips, most useful first. 'all' sends no label.
+const LABEL_FILTERS: { label: string; value: CompanyLabel | 'all' }[] = [
+  { label: 'All', value: 'all' },
+  { label: 'Real businesses', value: 'real' },
+  { label: 'Not reviewed', value: 'unreviewed' },
+  { label: 'Testers', value: 'tester' },
 ];
 
 const REJECT_REASONS = [
@@ -211,7 +234,7 @@ const ReviewModal: React.FC<{
               />
               {company.rejectionReason && (
                 <View style={S.rejectionBox}>
-                  <Text style={S.rejectionLabel}>Rejection Reason</Text>
+                  <Text style={S.rejectionLabel}>Rejection reason</Text>
                   <Text style={S.rejectionText}>{company.rejectionReason}</Text>
                 </View>
               )}
@@ -370,37 +393,75 @@ const CompanyCard: React.FC<{
   onPress: () => void;
   /** Opens the quick-decision modal, without leaving the queue. */
   onReview: () => void;
-}> = ({ company, onPress, onReview }) => {
+  /** In Select mode a tap ticks the row instead of opening it. */
+  selecting?: boolean;
+  selected?: boolean;
+}> = ({ company, onPress, onReview, selecting, selected }) => {
   const cfg = statusStyle(company.status);
-  return (
-    <TouchableOpacity style={S.companyCard} onPress={onPress} activeOpacity={0.75}>
-      <View style={S.companyAvatar}>
-        <Text style={S.companyAvatarText}>{company.name.slice(0, 2).toUpperCase()}</Text>
-      </View>
-      <View style={S.companyInfo}>
+  const lead = selecting ? (
+    <View style={S.checkWrap}>
+      <Feather name={selected ? 'check-square' : 'square'} size={22} color={selected ? colors.primary : colors.textTertiary} />
+    </View>
+  ) : (
+    <View style={S.companyAvatar}>
+      <Text style={S.companyAvatarText}>{company.name.slice(0, 2).toUpperCase()}</Text>
+    </View>
+  );
+  const info = (
+    <View style={S.companyInfo}>
+      <View style={S.companyNameRow}>
         <Text style={S.companyName} numberOfLines={1}>{company.name}</Text>
-        {/* Who to call about it. */}
-        <Text style={S.companyMeta} numberOfLines={1}>
-          {[company.ownerName, company.ownerEmail ?? company.email].filter(Boolean).join(' · ') ||
-            (company.industry ?? 'General')}
-        </Text>
-        {!BILLING_DISABLED_BUILD && company.planName && (
-          <Text style={S.companyPlan}>{company.planName}</Text>
-        )}
-        {/* The server has always sent isTrial; nothing rendered it, so a trial
-            company looked the same as a paying one. */}
-        {!BILLING_DISABLED_BUILD && company.isTrial && (
-          <Text style={S.companyTrial}>
-            {company.trialConvertedAt ? 'Converted from trial' : 'On free trial'}
-          </Text>
-        )}
+        <LabelPill row={company} hideUnreviewed />
       </View>
+      {/* Who to call about it. */}
+      <Text style={S.companyMeta} numberOfLines={1}>
+        {[company.ownerName, company.ownerEmail ?? company.email].filter(Boolean).join(' · ') ||
+          (company.industry ?? 'General')}
+      </Text>
+      {!BILLING_DISABLED_BUILD && company.planName && (
+        <Text style={S.companyPlan}>{company.planName}</Text>
+      )}
+      {/* The server has always sent isTrial; nothing rendered it, so a trial
+          company looked the same as a paying one. */}
+      {!BILLING_DISABLED_BUILD && company.isTrial && (
+        <Text style={S.companyTrial}>
+          {company.trialConvertedAt ? 'Converted from trial' : 'On free trial'}
+        </Text>
+      )}
+    </View>
+  );
+  const status = (
+    <View style={[S.statusBadge, { backgroundColor: cfg.bg, borderColor: cfg.fg }]}>
+      <Text style={[S.statusText, { color: cfg.fg }]}>{companyStatusLabel(company.status)}</Text>
+    </View>
+  );
+
+  if (selecting) {
+    return (
+      <TouchableOpacity
+        style={[S.companyCard, selected && S.companyCardSelected]}
+        onPress={onPress}
+        activeOpacity={0.75}
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: !!selected }}
+        accessibilityLabel={`Select ${company.name}`}
+      >
+        {lead}
+        {info}
+        <View style={S.companyRight}>{status}</View>
+      </TouchableOpacity>
+    );
+  }
+  // Two buttons side by side, not one inside the other: a button may not hold
+  // a button on the web, and a screen reader reads them apart.
+  return (
+    <View style={S.companyCard}>
+      <TouchableOpacity style={S.companyOpen} onPress={onPress} activeOpacity={0.75} accessibilityRole="button">
+        {lead}
+        {info}
+      </TouchableOpacity>
       <View style={S.companyRight}>
-        <View style={[S.statusBadge, { backgroundColor: cfg.bg, borderColor: cfg.fg }]}>
-          <Text style={[S.statusText, { color: cfg.fg }]}>
-            {companyStatusLabel(company.status)}
-          </Text>
-        </View>
+        {status}
         <TouchableOpacity
           onPress={onReview}
           style={S.reviewBtn}
@@ -411,7 +472,44 @@ const CompanyCard: React.FC<{
           <Text style={S.reviewBtnText}>Review</Text>
         </TouchableOpacity>
       </View>
-    </TouchableOpacity>
+    </View>
+  );
+};
+
+// ── Bulk label bar ────────────────────────────────────
+/**
+ * The bar Select mode raises once a company is ticked. It offers only the
+ * labels the selection can still move to: "Mark as tester" for a selection of
+ * testers only would be a button that does nothing.
+ */
+const BulkLabelBar: React.FC<{
+  rows: CompanyListItem[];
+  busy: boolean;
+  onMark: (label: CompanyLabel) => void;
+}> = ({ rows, busy, onMark }) => {
+  const canMark = (l: CompanyLabel) => rows.some(c => labelOf(c) !== l);
+  return (
+    <View style={S.bulkBar} testID="bulk-bar">
+      <Text style={S.bulkCount}>{rows.length} selected</Text>
+      <View style={S.bulkActions}>
+        {canMark('real') && (
+          <TouchableOpacity style={[S.bulkBtn, S.bulkPrimary]} onPress={() => onMark('real')} disabled={busy} accessibilityRole="button">
+            <Text style={S.bulkPrimaryText}>Real business</Text>
+          </TouchableOpacity>
+        )}
+        {canMark('tester') && (
+          <TouchableOpacity style={S.bulkBtn} onPress={() => onMark('tester')} disabled={busy} accessibilityRole="button">
+            <Text style={S.bulkText}>Tester</Text>
+          </TouchableOpacity>
+        )}
+        {canMark('unreviewed') && (
+          <TouchableOpacity style={S.bulkBtn} onPress={() => onMark('unreviewed')} disabled={busy} accessibilityRole="button">
+            <Text style={S.bulkText}>Clear label</Text>
+          </TouchableOpacity>
+        )}
+        {busy && <ActivityIndicator color={colors.primary} />}
+      </View>
+    </View>
   );
 };
 
@@ -430,7 +528,14 @@ const CompanyManagementScreen: React.FC = () => {
   const filter = useAppSelector(selectCompaniesFilter);
   const trial = useAppSelector(selectCompaniesTrial);
   const search = useAppSelector(selectCompaniesSearch);
+  const label = useAppSelector(selectCompaniesLabel);
   const error = useAppSelector(selectCompaniesError);
+
+  // Select mode: tick companies, then mark them from the bar at the bottom.
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Record<string, CompanyListItem>>({});
+  const [marking, setMarking] = useState(false);
+  const selectedRows = Object.values(selected);
 
   // The field updates on every keystroke; the request follows once typing
   // pauses. The store keeps the committed search, so paging and refresh stay
@@ -461,11 +566,21 @@ const CompanyManagementScreen: React.FC = () => {
   const [selectedCompany, setSelectedCompany] = useState<CompanyListItem | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
 
+  // The dashboard's Real businesses tile opens this list on a label; it may
+  // do so while the tab is already mounted.
+  const routeLabel = route.params?.label;
+  useEffect(() => {
+    if (routeLabel !== 'all' && !isCompanyLabel(routeLabel)) return;
+    dispatch(setCompaniesLabel(routeLabel));
+    dispatch(loadCompanies({ page: 1, label: routeLabel }));
+  }, [routeLabel, dispatch]);
+
   useEffect(() => {
     const initialFilter = route.params?.filter;
     if (initialFilter) {
       dispatch(setCompaniesFilter(initialFilter));
     }
+    if (route.params?.label) return; // loaded by the label effect above
     dispatch(loadCompanies({ page: 1, filter: initialFilter ?? filter }));
     // The chip badges read platform-wide counts, which this screen does not
     // otherwise fetch. Cheap, and it keeps the badges honest when the screen
@@ -477,6 +592,15 @@ const CompanyManagementScreen: React.FC = () => {
     (val: string) => {
       dispatch(setCompaniesFilter(val));
       dispatch(loadCompanies({ page: 1, filter: val }));
+    },
+    [dispatch],
+  );
+
+  const onLabelChange = useCallback(
+    (val: CompanyLabel | 'all') => {
+      dispatch(setCompaniesLabel(val));
+      dispatch(loadCompanies({ page: 1, label: val }));
+      setSelected({});
     },
     [dispatch],
   );
@@ -594,22 +718,80 @@ const CompanyManagementScreen: React.FC = () => {
 
   const isLoading = status === 'loading' && companies.length === 0;
 
+  const stopSelecting = () => {
+    setSelecting(false);
+    setSelected({});
+  };
+  const toggle = (c: CompanyListItem) =>
+    setSelected(prev => {
+      const next = { ...prev };
+      if (next[c.id]) delete next[c.id];
+      else next[c.id] = c;
+      return next;
+    });
+
+  const markSelected = (l: CompanyLabel) => {
+    const rows = selectedRows;
+    const { title, message } = labelConfirmText(l, rows.length);
+    Alert.alert(title, message, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: l === 'unreviewed' ? 'Clear label' : `Mark as ${COMPANY_LABEL_TEXT[l].toLowerCase()}`,
+        onPress: async () => {
+          setMarking(true);
+          try {
+            const ids = rows.map(c => c.id);
+            const r = await setCompanyLabels(ids, l);
+            dispatch(setCompanyLabelsLocal({ ids, label: l }));
+            // Rows that no longer match the label filter leave the list.
+            if (label !== 'all' && label !== l) dispatch(loadCompanies({ page: 1 }));
+            dispatch(loadPlatformStats());
+            stopSelecting();
+            const n = r.updated + r.unchanged;
+            Alert.alert('Done', `${n} ${n === 1 ? 'company' : 'companies'} marked as ${r.labelText.toLowerCase()}.`);
+          } catch (e) {
+            Alert.alert('Could not change the label', e instanceof Error ? e.message : 'Please try again.');
+          } finally {
+            setMarking(false);
+          }
+        },
+      },
+    ]);
+  };
+
+
   return (
     <SafeAreaView style={S.container} edges={['top']}>
       {/* Header */}
       <AdminScreenHeader
-        title="Companies"
-        subtitle={`${total} ${search || filter !== 'all' ? 'matching' : 'total registered'}`}
+        title={label === 'real' ? 'Real businesses' : 'Companies'}
+        subtitle={
+          selecting
+            ? `${selectedRows.length} selected`
+            : `${total} ${search || filter !== 'all' || label !== 'all' ? 'matching' : 'total registered'}`
+        }
         // No back arrow: this is a bottom-tab root, so goBack() had nothing
         // to pop and the button was a no-op that still looked pressable.
         right={
-          <TouchableOpacity
-            onPress={onRefresh}
-            style={S.refreshBtn}
-            disabled={status === 'loading'}
-          >
-            <Feather name="refresh-cw" size={18} color={colors.primary} />
-          </TouchableOpacity>
+          <View style={S.headerActions}>
+            <TouchableOpacity
+              onPress={() => (selecting ? stopSelecting() : setSelecting(true))}
+              style={S.selectBtn}
+              accessibilityRole="button"
+              accessibilityLabel={selecting ? 'Done selecting' : 'Select companies'}
+            >
+              <Text style={S.selectBtnText}>{selecting ? 'Done' : 'Select'}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={onRefresh}
+              style={S.refreshBtn}
+              disabled={status === 'loading'}
+              accessibilityRole="button"
+              accessibilityLabel="Refresh"
+            >
+              <Feather name="refresh-cw" size={18} color={colors.primary} />
+            </TouchableOpacity>
+          </View>
         }
       />
 
@@ -649,6 +831,17 @@ const CompanyManagementScreen: React.FC = () => {
               active={filter === f.value}
               onPress={() => onFilterChange(f.value)}
               count={filterCounts[f.value]}
+            />
+          ))}
+        </ScrollView>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={S.filtersContent}>
+          <Text style={S.filterGroupLabel}>Label</Text>
+          {LABEL_FILTERS.map(f => (
+            <FilterChip
+              key={f.value}
+              label={f.label}
+              active={label === f.value}
+              onPress={() => onLabelChange(f.value)}
             />
           ))}
         </ScrollView>
@@ -692,19 +885,23 @@ const CompanyManagementScreen: React.FC = () => {
           renderItem={({ item }) => (
             <CompanyCard
               company={item}
+              selecting={selecting}
+              selected={!!selected[item.id]}
               // Opens the record. The quick-decision modal is still reachable
               // from the row's own action, so a reviewer working a queue does
               // not have to round-trip through the detail screen.
               onPress={() =>
-                navigation.navigate('CompanyDetail', {
-                  id: item.id,
-                  name: item.name,
-                })
+                selecting
+                  ? toggle(item)
+                  : navigation.navigate('CompanyDetail', {
+                      id: item.id,
+                      name: item.name,
+                    })
               }
               onReview={() => openModal(item)}
             />
           )}
-          contentContainerStyle={S.listContent}
+          contentContainerStyle={[S.listContent, selecting && selectedRows.length > 0 && S.listWithBar]}
           onEndReached={loadMore}
           onEndReachedThreshold={0.3}
           // Pull-to-refresh: the header icon was the only way to reload, which
@@ -733,6 +930,10 @@ const CompanyManagementScreen: React.FC = () => {
             ) : null
           }
         />
+      )}
+
+      {selecting && selectedRows.length > 0 && (
+        <BulkLabelBar rows={selectedRows} busy={marking} onMark={markSelected} />
       )}
 
       <ReviewModal
@@ -766,6 +967,38 @@ const S = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   backBtn: { padding: spacing.xxs },
   refreshBtn: { padding: 6 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  selectBtn: { minHeight: 40, justifyContent: 'center', paddingHorizontal: spacing.sm },
+  selectBtnText: { ...typography.labelMd, color: colors.primary },
+  listWithBar: { paddingBottom: 140 },
+  bulkBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    gap: spacing.xs,
+    padding: spacing.md,
+    backgroundColor: colors.surface,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  bulkCount: { ...typography.labelMd, color: colors.textPrimary },
+  bulkActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs },
+  bulkBtn: {
+    minHeight: 48,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  bulkText: { ...typography.labelMd, color: colors.textPrimary },
+  bulkPrimary: { backgroundColor: colors.primary, borderColor: colors.primary },
+  bulkPrimaryText: { ...typography.labelMd, color: colors.textInverse },
+  checkWrap: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center' },
+  companyCardSelected: { borderColor: colors.primary },
+  companyNameRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
 
   searchWrap: {
     flexDirection: 'row',
@@ -807,14 +1040,15 @@ const S = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
   },
   companyAvatarText: { ...typography.h4, color: colors.primary },
+  companyOpen: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   companyInfo: { flex: 1 },
-  companyName: { ...typography.h5, color: colors.textPrimary },
+  companyName: { ...typography.h5, color: colors.textPrimary, flexShrink: 1 },
   companyMeta: { ...typography.caption, color: colors.textSecondary, marginTop: 2 },
   companyTrial: { ...typography.labelSm, color: colors.warning },
   reviewBtn: { marginTop: spacing.xxs, paddingHorizontal: spacing.xs, paddingVertical: spacing.xxs },
   reviewBtnText: { ...typography.labelSm, color: colors.primary },
   companyPlan: {
-    ...typography.overline, color: colors.primary, 
+    ...typography.labelSm, color: colors.primary,
     marginTop: 3, backgroundColor: colors.primaryLighter,
     alignSelf: 'flex-start', paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.xs,
   },
@@ -823,7 +1057,8 @@ const S = StyleSheet.create({
     paddingHorizontal: spacing.xs, paddingVertical: 3,
     borderRadius: radius.md, borderWidth: 1,
   },
-  statusText: { ...typography.overline, textTransform: 'capitalize' },
+  // Sentence case: data, not a heading, so not the uppercase overline.
+  statusText: { ...typography.labelSm },
 
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
   loadingText: { ...typography.bodySm, color: colors.textSecondary },
@@ -852,7 +1087,7 @@ const S = StyleSheet.create({
   modalCompanyName: { ...typography.h4, color: colors.neutral0 },
   modalIndustry: { ...typography.caption, color: 'rgba(255,255,255,0.75)' },
   modalStatusBadge: { paddingHorizontal: spacing.xs, paddingVertical: spacing.xxs, borderRadius: radius.md },
-  modalStatusText: { ...typography.overline, textTransform: 'capitalize' },
+  modalStatusText: { ...typography.labelSm },
   modalTabs: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: colors.border },
   modalTab: { flex: 1, paddingVertical: spacing.sm, alignItems: 'center' },
   modalTabActive: { borderBottomWidth: 2, borderBottomColor: colors.primary },
@@ -885,9 +1120,10 @@ const S = StyleSheet.create({
   infoValue: { flex: 1, ...typography.bodySm, color: colors.textPrimary, fontWeight: typography.labelLg.fontWeight },
   rejectionBox: {
     marginTop: spacing.sm, padding: spacing.sm,
-    backgroundColor: colors.dangerLighter, borderRadius: radius.sm, borderLeftWidth: 3, borderLeftColor: colors.danger,
+    // No coloured stripe: the tint and the label say it is a rejection.
+    backgroundColor: colors.dangerLighter, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.dangerLight,
   },
-  rejectionLabel: { ...typography.overline, color: colors.danger, marginBottom: spacing.xxs },
+  rejectionLabel: { ...typography.labelSm, color: colors.danger, marginBottom: spacing.xxs },
   rejectionText: { ...typography.caption, color: colors.danger },
 
   actionPrompt: { ...typography.bodySm, color: colors.textSecondary, marginBottom: spacing.sm },
@@ -902,7 +1138,7 @@ const S = StyleSheet.create({
   actionOptionIcon: { width: 40, height: 40, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   actionOptionInfo: { flex: 1 },
   actionOptionTitle: { ...typography.labelMd, color: colors.textPrimary },
-  actionOptionDesc: { ...typography.overline, color: colors.textSecondary, marginTop: 2 },
+  actionOptionDesc: { ...typography.caption, color: colors.textSecondary, marginTop: 2 },
 
   reasonSection: { marginTop: spacing.xs },
   reasonLabel: { ...typography.caption, color: colors.textPrimary, marginBottom: spacing.xs },
