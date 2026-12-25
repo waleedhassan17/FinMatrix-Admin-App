@@ -1,16 +1,18 @@
 // ═══════════════════════════════════════════════════════
-// FinMatrix Admin (app) — Trials & approvals, from a phone
+// FinMatrix Admin (app) — Trials, from a phone
 // ═══════════════════════════════════════════════════════
-// Four queues: held trials (approve / reject), approval requests (approve
-// with a plan and a term, or as a trial / reject), activation requests
-// (activate with a plan and a term / reject), and trials ending within 7
-// days. Extending or ending a trial, and anything permanent, opens the
-// admin console.
+// Three queues:
+//   Starting soon  trial requests in their review window. Each starts by
+//                  itself at the time shown; Start now, Hold for a person,
+//                  or Reject. A note says when our checks saw something soft.
+//   Held           trials held for a person: approve or reject.
+//   Ending ≤7d     running trials about to end; extending opens the console.
+// Applications for full access have their own tab. Anything permanent opens
+// the admin console.
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Linking,
   Modal,
   Pressable,
@@ -22,35 +24,47 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect, useRoute } from '@react-navigation/native';
 
 import { AdminErrorState, AdminInlineError, AdminScreenHeader } from '../../../components/admin/AdminUI';
-import PlanTermsSheet from '../../../components/PlanTermsSheet';
-import type { PlanTerms } from '../../../networks/billing/superAdminNetwork';
+import { LabelPill } from '../../../components/admin/CompanyLabel';
+import { asSentence, startsIn } from '../../../models/companyLabel';
 import {
-  approveCompany,
   approveSubmission,
   getTrialCounts,
+  holdTrial,
   listTrials,
-  rejectCompany,
   rejectSubmission,
   type TrialCounts,
   type TrialRow,
 } from '../../../networks/launch/launchNetwork';
 import { THEME } from '../../../theme';
+// Web-safe: react-native's Alert does nothing in the web build.
+import { Alert } from '../../../utils/alert';
 import { consoleLink, waLink } from '../../../utils/consoleUrl';
 
 const { colors, radius, spacing, typography } = THEME;
 
-type Tab = 'held' | 'approvals' | 'activations' | 'ending';
+type Tab = 'starting' | 'held' | 'ending';
 const TABS: Array<{ key: Tab; label: string; count: keyof TrialCounts }> = [
+  { key: 'starting', label: 'Starting soon', count: 'startingTrials' },
   { key: 'held', label: 'Held', count: 'heldTrials' },
-  { key: 'approvals', label: 'Approvals', count: 'approvalRequests' },
-  { key: 'activations', label: 'Activations', count: 'activationRequests' },
   { key: 'ending', label: 'Ending ≤7d', count: 'trialsEndingIn7Days' },
 ];
+const isTab = (v: unknown): v is Tab => TABS.some(t => t.key === v);
+
+const timeOf = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+
+const fetchTab = (tab: Tab) =>
+  Promise.all([
+    tab === 'ending' ? listTrials('active', { endingWithinDays: 7 }) : listTrials(tab),
+    getTrialCounts(),
+  ]);
 
 const LaunchQueuesScreen: React.FC = () => {
-  const [tab, setTab] = useState<Tab>('held');
+  const route = useRoute<{ key: string; name: string; params?: { view?: Tab } }>();
+  const wanted = route.params?.view;
+  const [tab, setTab] = useState<Tab>(isTab(wanted) ? wanted : 'starting');
   const [rows, setRows] = useState<TrialRow[]>([]);
   const [counts, setCounts] = useState<TrialCounts | null>(null);
   const [loading, setLoading] = useState(true);
@@ -58,22 +72,34 @@ const LaunchQueuesScreen: React.FC = () => {
   // rows, an alert left "Nothing in this queue." behind it, which read as fact.
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [terms, setTerms] = useState<TrialRow | null>(null);
-  const [rejecting, setRejecting] = useState<TrialRow | null>(null);
+  const [sheet, setSheet] = useState<{ row: TrialRow; kind: 'hold' | 'reject' } | null>(null);
   const [reason, setReason] = useState('');
+  const [now, setNow] = useState(() => Date.now());
 
-  // State is set only after the request settles (the spinner is switched
-  // on by whoever asks for a reload), so the effect below sets nothing
-  // synchronously.
+  const switchTo = (t: Tab) => {
+    setLoading(true);
+    // The last tab's rows must not stand in for this one's if its load fails:
+    // their buttons would act as this tab's decision.
+    setRows([]);
+    setError('');
+    setTab(t);
+  };
+
+  // The dashboard opens a queue by name, also when this tab is already
+  // mounted: a new `view` param switches to it, adjusted during render rather
+  // than in an effect.
+  const [seenWanted, setSeenWanted] = useState(wanted);
+  if (wanted !== seenWanted) {
+    setSeenWanted(wanted);
+    if (isTab(wanted) && wanted !== tab) switchTo(wanted);
+  }
+
   const load = useCallback(async () => {
     try {
-      const view = tab === 'ending' ? 'active' : tab;
-      const [list, c] = await Promise.all([
-        listTrials(view, tab === 'ending' ? { endingWithinDays: 7 } : {}),
-        getTrialCounts(),
-      ]);
+      const [list, c] = await fetchTab(tab);
       setRows(list.items);
       setCounts(c);
+      setNow(Date.now());
       setError('');
     } catch (e) {
       setError((e as Error).message);
@@ -82,22 +108,16 @@ const LaunchQueuesScreen: React.FC = () => {
     }
   }, [tab]);
 
-  useEffect(() => {
-    let live = true;
-    const view = tab === 'ending' ? 'active' : tab;
-    Promise.all([listTrials(view, tab === 'ending' ? { endingWithinDays: 7 } : {}), getTrialCounts()])
-      .then(([list, c]) => {
-        if (!live) return;
-        setRows(list.items);
-        setCounts(c);
-        setError('');
-      })
-      .catch(e => live && setError((e as Error).message))
-      .finally(() => live && setLoading(false));
-    return () => {
-      live = false;
-    };
-  }, [tab]);
+  // On focus and on a tab change; and every 30 s on Starting soon, where
+  // trials leave the list by themselves.
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+      if (tab !== 'starting') return undefined;
+      const t = setInterval(() => void load(), 30_000);
+      return () => clearInterval(t);
+    }, [load, tab]),
+  );
 
   const run = async (fn: () => Promise<unknown>, done: string) => {
     setBusy(true);
@@ -112,57 +132,40 @@ const LaunchQueuesScreen: React.FC = () => {
     }
   };
 
-  const approve = (r: TrialRow) => {
-    if (tab === 'held') {
-      Alert.alert(`Start ${r.companyName}'s trial?`, 'It starts now, and the owner is emailed.', [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Approve', onPress: (): void => void run(() => approveSubmission(r.submissionId ?? ''), 'Trial started') },
-      ]);
-    } else {
-      setTerms(r);
-    }
-  };
+  const start = (r: TrialRow) =>
+    Alert.alert(`Start ${r.companyName}'s trial now?`, 'The trial starts now for the full trial length, and the owner is emailed.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: tab === 'starting' ? 'Start now' : 'Approve',
+        onPress: (): void => void run(() => approveSubmission(r.submissionId ?? ''), 'Trial started'),
+      },
+    ]);
 
-  const confirmTerms = (r: TrialRow, t: PlanTerms) => {
-    setTerms(null);
-    void run(
-      () => (tab === 'activations' ? approveSubmission(r.submissionId ?? '', t) : approveCompany(r.companyId, t)),
-      tab === 'activations' ? 'Plan activated' : 'Company approved',
-    );
-  };
-
-  const confirmReject = () => {
-    const r = rejecting;
-    if (!r) return;
-    setRejecting(null);
+  const confirmSheet = () => {
+    const s = sheet;
+    if (!s) return;
     const why = reason.trim();
+    setSheet(null);
     setReason('');
-    void run(() => (tab === 'approvals' ? rejectCompany(r.companyId, why) : rejectSubmission(r.submissionId ?? '', why)), 'Rejected');
+    void (s.kind === 'hold'
+      ? run(() => holdTrial(s.row.submissionId ?? '', why || undefined), 'Held for review')
+      : run(() => rejectSubmission(s.row.submissionId ?? '', why), 'Rejected'));
   };
+
+  const sheetValid = sheet?.kind === 'hold' || reason.trim().length >= 3;
 
   return (
     <SafeAreaView style={S.container} edges={['top']}>
-      <AdminScreenHeader title="Trials & approvals" subtitle="Nothing is paid online — plans are switched on here" />
+      <AdminScreenHeader title="Trials" subtitle="Eligible trials start by themselves after a short review window" />
       {/* Wrapped in a View, like the companies screen's filter chips: on its
           own a horizontal ScrollView sizes oddly on web and clips the chips. */}
       <View style={S.tabsRow}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={S.tabs}>
           {TABS.map(t => (
-            <Pressable
-            key={t.key}
-            style={[S.tab, tab === t.key && S.tabOn]}
-            onPress={() => {
-              setLoading(true);
-              // The last tab's rows must not stand in for this one's if its
-              // load fails: their buttons would act as this tab's decision.
-              setRows([]);
-              setError('');
-              setTab(t.key);
-            }}
-          >
+            <Pressable key={t.key} style={[S.tab, tab === t.key && S.tabOn]} onPress={() => switchTo(t.key)}>
               <Text style={[S.tabText, tab === t.key && S.tabTextOn]}>
                 {t.label}
-                {counts ? ` (${counts[t.count]})` : ''}
+                {counts && counts[t.count] !== undefined ? ` (${counts[t.count]})` : ''}
               </Text>
             </Pressable>
           ))}
@@ -172,7 +175,7 @@ const LaunchQueuesScreen: React.FC = () => {
         contentContainerStyle={S.list}
         refreshControl={
           <RefreshControl
-            refreshing={loading}
+            refreshing={loading && rows.length > 0}
             onRefresh={() => {
               setLoading(true);
               void load();
@@ -192,94 +195,95 @@ const LaunchQueuesScreen: React.FC = () => {
             }}
           />
         ) : rows.length === 0 ? (
-          <Text style={S.empty}>Nothing in this queue.</Text>
+          <Text style={S.empty}>
+            {tab === 'starting'
+              ? 'No trial is waiting to start. New ones appear here for a few minutes first.'
+              : 'Nothing in this queue.'}
+          </Text>
         ) : (
           <>
-          {error ? <AdminInlineError message={error} onRetry={() => void load()} /> : null}
-          {rows.map(r => (
-            <View key={`${r.companyId}-${r.submissionId ?? ''}`} style={S.card} testID="queue-row">
-              <Text style={S.name}>{r.companyName}</Text>
-              <Text style={S.meta}>
-                {r.ownerName ?? '—'} · {r.ownerEmail ?? '—'}
-              </Text>
-              {tab === 'held' && r.holdReason ? <Text style={S.note}>Held: {r.holdReason}</Text> : null}
-              {tab === 'approvals' ? (
-                <Text style={S.note}>
-                  Plan asked for: {r.requestedPlanLabel ?? '—'}
-                  {r.approvalNote ? ` · “${r.approvalNote}”` : ''}
+            {error ? <AdminInlineError message={error} onRetry={() => void load()} /> : null}
+            {rows.map(r => (
+              <View key={`${r.companyId}-${r.submissionId ?? ''}`} style={S.card} testID="queue-row">
+                <View style={S.nameRow}>
+                  <Text style={S.name} numberOfLines={1}>
+                    {r.companyName}
+                  </Text>
+                  <LabelPill row={r} hideUnreviewed />
+                </View>
+                <Text style={S.meta}>
+                  {r.ownerName ?? '—'} · {r.ownerEmail ?? '—'}
                 </Text>
-              ) : null}
-              {tab === 'activations' ? (
-                <Text style={S.note}>
-                  Wants: {r.activationRequestedPlanLabel ?? '—'}
-                  {r.activationNote ? ` · “${r.activationNote}”` : ''}
-                </Text>
-              ) : null}
-              {tab === 'ending' ? (
-                <Text style={S.note}>
-                  {r.daysLeft === 0 ? 'Last day' : `${r.daysLeft} days left`}
-                  {r.fromDemo ? ' · from a demo' : ''}
-                </Text>
-              ) : null}
-              <View style={S.actions}>
-                {r.phone ? (
-                  <Pressable onPress={() => Linking.openURL(waLink(r.phone ?? ''))} style={S.ghost}>
-                    <Text style={S.ghostText}>WhatsApp</Text>
-                  </Pressable>
+                {tab === 'starting' && r.startsAt ? (
+                  <Text style={S.note}>
+                    Starts {timeOf(r.startsAt)} ({startsIn(r.startsAt, now)})
+                  </Text>
                 ) : null}
+                {tab === 'starting' && r.holdReason ? <Text style={S.meta}>Note: {asSentence(r.holdReason)}</Text> : null}
+                {tab === 'held' ? <Text style={S.note}>{asSentence(r.holdReason) ?? 'Waiting for a person'}</Text> : null}
                 {tab === 'ending' ? (
-                  <Pressable onPress={() => Linking.openURL(consoleLink(`/companies/${r.companyId}`))} style={S.ghost}>
-                    <Text style={S.ghostText}>Open in admin console</Text>
-                  </Pressable>
-                ) : (
-                  <>
-                    <Pressable onPress={() => setRejecting(r)} style={S.ghost} disabled={busy}>
-                      <Text style={[S.ghostText, S.danger]}>Reject</Text>
+                  <Text style={S.note}>
+                    {r.daysLeft === 0 ? 'Last day' : `${r.daysLeft} days left`}
+                    {r.fromDemo ? ' · from a demo' : ''}
+                  </Text>
+                ) : null}
+                <View style={S.actions}>
+                  {r.phone ? (
+                    <Pressable onPress={() => Linking.openURL(waLink(r.phone ?? ''))} style={S.ghost}>
+                      <Text style={S.ghostText}>WhatsApp</Text>
                     </Pressable>
-                    <Pressable onPress={() => approve(r)} style={S.primary} disabled={busy}>
-                      <Text style={S.primaryText}>{tab === 'activations' ? 'Activate' : 'Approve'}</Text>
+                  ) : null}
+                  {tab === 'ending' ? (
+                    <Pressable onPress={() => Linking.openURL(consoleLink(`/companies/${r.companyId}`))} style={S.ghost}>
+                      <Text style={S.ghostText}>Open in admin console</Text>
                     </Pressable>
-                  </>
-                )}
+                  ) : (
+                    <>
+                      <Pressable onPress={() => setSheet({ row: r, kind: 'reject' })} style={S.ghost} disabled={busy}>
+                        <Text style={[S.ghostText, S.danger]}>Reject</Text>
+                      </Pressable>
+                      {tab === 'starting' ? (
+                        <Pressable onPress={() => setSheet({ row: r, kind: 'hold' })} style={S.ghost} disabled={busy}>
+                          <Text style={S.ghostText}>Hold</Text>
+                        </Pressable>
+                      ) : null}
+                      <Pressable onPress={() => start(r)} style={S.primary} disabled={busy}>
+                        <Text style={S.primaryText}>{tab === 'starting' ? 'Start now' : 'Approve'}</Text>
+                      </Pressable>
+                    </>
+                  )}
+                </View>
               </View>
-            </View>
-          ))}
+            ))}
           </>
         )}
       </ScrollView>
 
-      {terms && (
-        <PlanTermsSheet
-          visible
-          title={`${tab === 'activations' ? 'Activate' : 'Approve'} ${terms.companyName}`}
-          confirmLabel={tab === 'activations' ? 'Activate' : 'Approve'}
-          allowTrial={tab === 'approvals'}
-          requestedPlan={tab === 'activations' ? terms.activationRequestedPlan : terms.requestedPlan}
-          busy={busy}
-          onClose={() => setTerms(null)}
-          onConfirm={t => confirmTerms(terms, t)}
-        />
-      )}
-
-      <Modal visible={!!rejecting} transparent animationType="fade" onRequestClose={() => setRejecting(null)}>
+      <Modal visible={!!sheet} transparent animationType="fade" onRequestClose={() => setSheet(null)}>
         <View style={S.scrim}>
           <View style={S.sheet}>
-            <Text style={S.name}>Reject {rejecting?.companyName}?</Text>
-            <Text style={S.meta}>The owner is emailed this reason.</Text>
+            <Text style={S.name}>
+              {sheet?.kind === 'hold' ? `Hold ${sheet.row.companyName}'s trial?` : `Reject ${sheet?.row.companyName ?? ''}?`}
+            </Text>
+            <Text style={S.meta}>
+              {sheet?.kind === 'hold'
+                ? 'It stops starting by itself and waits under Held for you to approve or reject. The owner is told it is being reviewed.'
+                : 'The owner is emailed this reason.'}
+            </Text>
             <TextInput
               value={reason}
               onChangeText={setReason}
-              placeholder="Reason"
+              placeholder={sheet?.kind === 'hold' ? 'Note for the team (optional)' : 'Reason'}
               multiline
               style={S.input}
               placeholderTextColor={colors.textTertiary}
             />
             <View style={S.actions}>
-              <Pressable onPress={() => setRejecting(null)} style={S.ghost}>
+              <Pressable onPress={() => setSheet(null)} style={S.ghost}>
                 <Text style={S.ghostText}>Cancel</Text>
               </Pressable>
-              <Pressable onPress={confirmReject} style={[S.primary, reason.trim().length < 3 && S.disabled]} disabled={reason.trim().length < 3}>
-                <Text style={S.primaryText}>Reject</Text>
+              <Pressable onPress={confirmSheet} style={[S.primary, !sheetValid && S.disabled]} disabled={!sheetValid}>
+                <Text style={S.primaryText}>{sheet?.kind === 'hold' ? 'Hold' : 'Reject'}</Text>
               </Pressable>
             </View>
           </View>
@@ -300,14 +304,15 @@ const S = StyleSheet.create({
   list: { padding: spacing.md, gap: spacing.sm },
   empty: { ...typography.bodySm, color: colors.textTertiary, textAlign: 'center', marginTop: spacing.lg },
   card: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, gap: spacing.xxs, borderWidth: 1, borderColor: colors.border },
-  name: { ...typography.labelLg, color: colors.neutral900 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  name: { ...typography.labelLg, color: colors.neutral900, flexShrink: 1 },
   meta: { ...typography.bodySm, color: colors.neutral600 },
   note: { ...typography.bodySm, color: colors.neutral800 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: spacing.xs, marginTop: spacing.xs },
-  ghost: { paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.md, borderWidth: 1, borderColor: colors.neutral200 },
+  ghost: { minHeight: 48, justifyContent: 'center', paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.neutral200 },
   ghostText: { ...typography.labelMd, color: colors.neutral800 },
   danger: { color: colors.danger },
-  primary: { paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: radius.md, backgroundColor: colors.primary },
+  primary: { minHeight: 48, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.md, backgroundColor: colors.primary },
   primaryText: { ...typography.labelMd, color: colors.textInverse },
   disabled: { opacity: 0.5 },
   scrim: { flex: 1, backgroundColor: colors.overlay, justifyContent: 'center', padding: spacing.lg },

@@ -17,6 +17,7 @@
 // sites is not proportionate -- authSerializer.ts already establishes this
 // shape of defence.
 
+import { labelOf } from '../models/companyLabel';
 import type {
   PlatformStats,
   CompanyListItem,
@@ -102,6 +103,8 @@ export const companyRowSerializer = (raw: unknown): CompanyListItem => {
     ownerName: nstr(c.ownerName),
     ownerEmail: nstr(c.ownerEmail),
     ownerPhone: nstr(c.ownerPhone),
+    isDemo: bool(c.isDemo),
+    accountLabel: labelOf({ accountLabel: nstr(c.accountLabel), isDemo: bool(c.isDemo) }),
   };
 };
 
@@ -156,6 +159,8 @@ export const companyDetailResponseSerializer = (res: any): CompanyDetail => {
         isEmailVerified: bool(o.isEmailVerified),
       };
     })(),
+    isDemo: bool(c.isDemo),
+    accountLabel: labelOf({ accountLabel: nstr(c.accountLabel), isDemo: bool(c.isDemo) }),
   };
 };
 

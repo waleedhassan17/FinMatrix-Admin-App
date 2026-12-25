@@ -50,6 +50,12 @@ import {
   selectActionStatus,
 } from '../superAdminSlice';
 import type { CompanyType } from '../../../models/superAdminModel';
+import { CompanyLabelControl, LabelPill } from '../../../components/admin/CompanyLabel';
+import { planAsked } from '../../../models/companyLabel';
+import {
+  getCompanyApplications,
+  type CompanyApplication,
+} from '../../../networks/launch/applicationsNetwork';
 
 const REJECT_REASONS = [
   'Incomplete documentation',
@@ -232,7 +238,23 @@ const CompanyDetailScreen: React.FC<Props> = ({ route, navigation }) => {
   const [termsOpen, setTermsOpen] = useState(false);
   const [reason, setReason] = useState('');
 
-  const load = useCallback(() => dispatch(loadCompanyDetail(id)), [dispatch, id]);
+  // Its applications for full access; a failure leaves the card saying so
+  // rather than "has not applied".
+  const [apps, setApps] = useState<CompanyApplication[] | null>(null);
+  const [appsError, setAppsError] = useState(false);
+  const loadApps = useCallback(() => {
+    getCompanyApplications(id)
+      .then(a => {
+        setApps(a);
+        setAppsError(false);
+      })
+      .catch(() => setAppsError(true));
+  }, [id]);
+
+  const load = useCallback(() => {
+    loadApps();
+    return dispatch(loadCompanyDetail(id));
+  }, [dispatch, id, loadApps]);
 
   useEffect(() => {
     load();
@@ -331,6 +353,7 @@ const CompanyDetailScreen: React.FC<Props> = ({ route, navigation }) => {
         >
           <View style={S.statusRow}>
             <StatusPill status={norm} label={companyStatusLabel(company.status)} />
+            <LabelPill row={company} />
             {!BILLING_DISABLED_BUILD && company.isTrial ? (
               <View style={[S.trialPill, { backgroundColor: statusStyle('pending').bg }]}>
                 <Text style={[S.trialPillText, { color: statusStyle('pending').fg }]}>
@@ -389,6 +412,52 @@ const CompanyDetailScreen: React.FC<Props> = ({ route, navigation }) => {
             {company.allFeaturesUnlocked ? (
               <Row label="Feature gates" value="Bypassed" emphasis />
             ) : null}
+          </View>
+
+          <View style={S.card} testID="label-card">
+            <Text style={S.cardTitle}>Account label</Text>
+            <CompanyLabelControl company={company} onChanged={() => void load()} />
+          </View>
+
+          <View style={S.card}>
+            <Text style={S.cardTitle}>Applications for full access</Text>
+            {apps === null && !appsError ? (
+              <ActivityIndicator color={colors.primary} />
+            ) : appsError && !apps ? (
+              <TouchableOpacity onPress={loadApps} accessibilityRole="button">
+                <Text style={S.muted}>The applications could not be loaded. Tap to try again.</Text>
+              </TouchableOpacity>
+            ) : (apps ?? []).length === 0 ? (
+              <Text style={S.muted}>This company has not applied for full access.</Text>
+            ) : (
+              (apps ?? []).map(a => (
+                <TouchableOpacity
+                  key={a.id}
+                  style={S.memberRow}
+                  onPress={() =>
+                    navigation.getParent()?.navigate('Applications', {
+                      screen: 'ApplicationDetail',
+                      params: { id: a.id, name: company.name },
+                    })
+                  }
+                  accessibilityRole="button"
+                >
+                  <View style={S.memberInfo}>
+                    <Text style={S.memberName} numberOfLines={1}>
+                      {a.stageLabel}
+                      {a.requestedPlanLabel ? ` · ${planAsked(null, a.requestedPlanLabel)}` : ''}
+                    </Text>
+                    <Text style={S.memberMeta} numberOfLines={1}>
+                      {fmtDate(a.createdAt)} · {a.detailsGiven ? (a.sizeSummary ?? 'Details given') : 'Details not given'}
+                    </Text>
+                  </View>
+                  <StatusPill
+                    status={a.status === 'approved' ? 'active' : a.status}
+                    label={a.status === 'submitted' ? 'New' : a.status === 'approved' ? 'Approved' : 'Rejected'}
+                  />
+                </TouchableOpacity>
+              ))
+            )}
           </View>
 
           <TouchableOpacity

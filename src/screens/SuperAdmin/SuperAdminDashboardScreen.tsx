@@ -3,10 +3,10 @@
 // ═══════════════════════════════════════════════════════
 // Answers "what do I need to do?" first, then "where do things stand?".
 //
-//   1. Awaiting approval — the queue itself, with Approve on each row, so a
-//      routine approval is one tap and a confirm. Tapping a company opens it
-//      for anything more (reject with a reason, contact the owner).
-//   2. Six counts, each opening that slice of the Companies list.
+//   1. New applications — businesses asking for full access, testers left
+//      out; each opens the application with everything needed to decide it.
+//   2. Six counts, each opening that slice of the Companies list, and four
+//      more: new applications, real businesses, trials starting and held.
 //   3. Who signed up most recently, and who to contact.
 //
 // It used to open with a greeting banner, four stat cards (one about
@@ -32,25 +32,29 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 import { useAppDispatch, useAppSelector } from '../../hooks/useReduxHooks';
 import { THEME } from '../../theme';
-import PlanTermsSheet from '../../components/PlanTermsSheet';
-import type { PlanTerms } from '../../networks/billing/superAdminNetwork';
 import { AdminInlineError, AdminScreenHeader, DataTableRow } from '../../components/admin/AdminUI';
-import { Alert } from '../../utils/alert';
-import { companyStatusLabel, isUnsubmitted } from '../../utils/companyStatus';
+import { LabelPill } from '../../components/admin/CompanyLabel';
+import { planAsked } from '../../models/companyLabel';
+import { companyStatusLabel } from '../../utils/companyStatus';
 import { getAllCompaniesAPI } from '../../networks/billing/superAdminNetwork';
+import {
+  getApplicationCounts,
+  listApplications,
+  type ApplicationCounts,
+  type ApplicationRow,
+} from '../../networks/launch/applicationsNetwork';
+import { getTrialCounts, type TrialCounts } from '../../networks/launch/launchNetwork';
 import { companyListResponseSerializer } from '../../serializers/superAdminSerializer';
-import type { CompanyListItem } from '../../models/superAdminModel';
 import {
   loadPlatformStats,
   selectPlatformStats,
   selectStatsError,
   selectStatsStatus,
-  updateCompanyStatusLocal,
 } from './superAdminSlice';
 
 const { colors, radius, spacing, typography, shadows } = THEME;
 
-/** How many waiting companies the dashboard lists before "View all". */
+/** How many waiting applications the dashboard lists before "View all". */
 const QUEUE_PREVIEW = 5;
 
 const fmtDate = (iso: string | null | undefined): string =>
@@ -59,7 +63,7 @@ const fmtDate = (iso: string | null | undefined): string =>
     : '—';
 
 type Queue = {
-  items: CompanyListItem[];
+  items: ApplicationRow[];
   total: number;
   status: 'loading' | 'idle' | 'failed';
   error: string;
@@ -75,29 +79,40 @@ const SuperAdminDashboardScreen: React.FC = () => {
 
   const [queue, setQueue] = useState<Queue>({ items: [], total: 0, status: 'loading', error: '' });
   const [refreshing, setRefreshing] = useState(false);
-  const [approvingId, setApprovingId] = useState<string | null>(null);
 
-  // Its own request rather than the Companies tab's store slice: that slice
-  // holds whatever filter and search the reviewer left the list on, and the
-  // dashboard must not change them from under the other tab.
+  // New applications, testers left out, newest first.
   const loadQueue = useCallback(async () => {
     try {
-      const res = companyListResponseSerializer(
-        await getAllCompaniesAPI(1, QUEUE_PREVIEW, 'pending'),
-      );
-      setQueue({ items: res.data, total: res.total, status: 'idle', error: '' });
+      const res = await listApplications({ status: 'submitted', label: 'customers', limit: QUEUE_PREVIEW });
+      setQueue({ items: res.items, total: res.pagination?.total ?? res.items.length, status: 'idle', error: '' });
     } catch (e) {
       setQueue(q => ({
         ...q,
         status: 'failed',
-        error: e instanceof Error ? e.message : 'Could not load the approval queue.',
+        error: e instanceof Error ? e.message : 'Could not load the applications.',
       }));
     }
   }, []);
 
+  // The launch tiles. Each count loads on its own: one failing shows a dash
+  // in its tile, never a zero, and never blanks the others.
+  const [launch, setLaunch] = useState<{ apps?: ApplicationCounts; trials?: TrialCounts; real?: number }>({});
+  const loadLaunch = useCallback(async () => {
+    const [apps, trials, real] = await Promise.allSettled([
+      getApplicationCounts(),
+      getTrialCounts(),
+      getAllCompaniesAPI(1, 1, undefined, undefined, undefined, 'real').then(r => companyListResponseSerializer(r).total),
+    ]);
+    setLaunch({
+      apps: apps.status === 'fulfilled' ? apps.value : undefined,
+      trials: trials.status === 'fulfilled' ? trials.value : undefined,
+      real: real.status === 'fulfilled' ? real.value : undefined,
+    });
+  }, []);
+
   const load = useCallback(async () => {
-    await Promise.all([dispatch(loadPlatformStats()), loadQueue()]);
-  }, [dispatch, loadQueue]);
+    await Promise.all([dispatch(loadPlatformStats()), loadQueue(), loadLaunch()]);
+  }, [dispatch, loadQueue, loadLaunch]);
 
   useEffect(() => {
     void load();
@@ -124,24 +139,37 @@ const SuperAdminDashboardScreen: React.FC = () => {
       params: { id: c.id, name: c.name },
     });
 
-  // Approving needs a plan and an end date, or a trial (PlanTermsSheet).
-  const [approving, setApproving] = useState<CompanyListItem | null>(null);
-  const approve = (c: CompanyListItem) => setApproving(c);
-  const confirmApprove = async (c: CompanyListItem, terms: PlanTerms) => {
-    setApproving(null);
-    setApprovingId(c.id);
-    try {
-      await dispatch(updateCompanyStatusLocal({ id: c.id, status: 'active', terms })).unwrap();
-      await load();
-    } catch (e) {
-      Alert.alert(
-        'Could not approve the company',
-        e instanceof Error && e.message ? e.message : 'Please check your connection and try again.',
-      );
-    } finally {
-      setApprovingId(null);
-    }
-  };
+  const openApplication = (a: ApplicationRow) =>
+    navigation.navigate('Applications', {
+      screen: 'ApplicationDetail',
+      params: { id: a.id, name: a.companyName },
+    });
+
+  const launchTiles: { label: string; value: number | undefined; tone?: string; onPress: () => void }[] = [
+    {
+      label: 'New applications',
+      value: launch.apps?.submitted,
+      tone: launch.apps?.submitted ? colors.warning : undefined,
+      onPress: () => navigation.navigate('Applications', { screen: 'ApplicationList' }),
+    },
+    {
+      label: 'Real businesses',
+      value: launch.real,
+      tone: colors.success,
+      onPress: () => navigation.navigate('Companies', { screen: 'CompanyList', params: { label: 'real' } }),
+    },
+    {
+      label: 'Trials starting soon',
+      value: launch.trials?.startingTrials,
+      onPress: () => navigation.navigate('Queues', { view: 'starting' }),
+    },
+    {
+      label: 'Held trials',
+      value: launch.trials?.heldTrials,
+      tone: launch.trials?.heldTrials ? colors.warning : undefined,
+      onPress: () => navigation.navigate('Queues', { view: 'held' }),
+    },
+  ];
 
   const companies = stats?.companies;
   const counts: { label: string; value: number | undefined; filter?: string; tone?: string }[] = [
@@ -164,7 +192,7 @@ const SuperAdminDashboardScreen: React.FC = () => {
 
       <AdminScreenHeader
         title="Dashboard"
-        subtitle="Approve companies and see who is active"
+        subtitle="Decide applications and see who really uses FinMatrix"
         right={
           <TouchableOpacity
             onPress={onRefresh}
@@ -188,20 +216,23 @@ const SuperAdminDashboardScreen: React.FC = () => {
         <View style={S.card}>
           <View style={S.cardHead}>
             <View style={S.flex}>
-              <Text style={S.cardTitle}>Awaiting approval</Text>
+              <Text style={S.cardTitle}>New applications</Text>
               <Text style={S.cardSub}>
                 {queue.status === 'loading'
                   ? 'Loading…'
                   : queue.status === 'failed' && queue.items.length === 0
                     ? 'The queue could not be checked'
                     : queue.total > 0
-                    ? `${queue.total} ${queue.total === 1 ? 'company is' : 'companies are'} waiting for a decision`
-                    : 'Nothing is waiting for a decision'}
+                      ? `${queue.total} ${queue.total === 1 ? 'business is' : 'businesses are'} waiting · testers left out`
+                      : 'Nothing is waiting for a decision'}
               </Text>
             </View>
-            {queue.total > QUEUE_PREVIEW && (
-              <TouchableOpacity onPress={() => openCompanies('pending')} accessibilityRole="button">
-                <Text style={S.link}>View all</Text>
+            {queue.total > 0 && (
+              <TouchableOpacity
+                onPress={() => navigation.navigate('Applications', { screen: 'ApplicationList' })}
+                accessibilityRole="button"
+              >
+                <Text style={S.link}>{queue.total > QUEUE_PREVIEW ? 'View all' : 'Applications'}</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -210,7 +241,7 @@ const SuperAdminDashboardScreen: React.FC = () => {
             <ActivityIndicator color={colors.primary} style={S.loader} />
           ) : queue.status === 'failed' && queue.items.length === 0 ? (
             // Never "All caught up" on a failed load. A refresh that fails
-            // keeps the companies already listed.
+            // keeps the applications already listed.
             <View style={S.inlineError}>
               <AdminInlineError message={queue.error} onRetry={() => void loadQueue()} />
             </View>
@@ -218,43 +249,35 @@ const SuperAdminDashboardScreen: React.FC = () => {
             <View style={S.inlineState}>
               <Feather name="check-circle" size={18} color={colors.success} />
               <Text style={S.muted}>
-                All caught up. New registrations appear here the moment they are submitted.
+                All caught up. Applications from businesses appear here the moment they are sent.
               </Text>
             </View>
           ) : (
-            queue.items.map((c, i) => (
-              <View key={c.id} style={[S.queueRow, i > 0 && S.divider]}>
-                <TouchableOpacity
-                  style={S.flex}
-                  onPress={() => openCompany(c)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Open ${c.name}`}
-                >
+            queue.items.map((a, i) => (
+              <TouchableOpacity
+                key={a.id}
+                style={[S.queueRow, i > 0 && S.divider]}
+                onPress={() => openApplication(a)}
+                accessibilityRole="button"
+                accessibilityLabel={`Open the application from ${a.companyName}`}
+              >
+                <View style={S.flex}>
                   <View style={S.nameRow}>
-                    <Text style={S.queueName} numberOfLines={1}>{c.name}</Text>
-                    {isUnsubmitted(c.status) && (
-                      <Text style={S.unsubmitted}>Not submitted</Text>
-                    )}
+                    <Text style={S.queueName} numberOfLines={1}>{a.companyName}</Text>
+                    <LabelPill row={a} />
                   </View>
                   <Text style={S.queueMeta} numberOfLines={1}>
-                    {[c.ownerName, c.ownerEmail ?? c.email].filter(Boolean).join(' · ') || '—'}
+                    {[a.stageLabel, planAsked(a.requestedPlan, a.requestedPlanLabel), a.sizeSummary]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </Text>
-                  <Text style={S.queueDate}>Registered {fmtDate(c.createdAt)}</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={S.approveBtn}
-                  onPress={() => approve(c)}
-                  disabled={approvingId === c.id}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Approve ${c.name}`}
-                >
-                  {approvingId === c.id ? (
-                    <ActivityIndicator size="small" color={colors.neutral0} />
-                  ) : (
-                    <Text style={S.approveText}>Approve</Text>
-                  )}
-                </TouchableOpacity>
-              </View>
+                  <Text style={S.queueDate}>
+                    {[a.contactName ?? a.ownerName, a.contactPhone].filter(Boolean).join(' · ')}
+                    {' · '}Received {fmtDate(a.createdAt)}
+                  </Text>
+                </View>
+                <Feather name="chevron-right" size={18} color={colors.textTertiary} />
+              </TouchableOpacity>
             ))
           )}
         </View>
@@ -289,6 +312,24 @@ const SuperAdminDashboardScreen: React.FC = () => {
           </View>
         )}
 
+        {/* 2b ── Applications and trials ────────────────────────────── */}
+        <View style={S.countGrid} testID="launch-tiles">
+          {launchTiles.map(t => (
+            <TouchableOpacity
+              key={t.label}
+              style={S.countCell}
+              onPress={t.onPress}
+              accessibilityRole="button"
+              accessibilityLabel={`${t.label}: ${t.value ?? 'not loaded'}`}
+            >
+              <Text style={S.countLabel} numberOfLines={1}>{t.label}</Text>
+              <Text style={[S.countValue, t.tone ? { color: t.tone } : null]}>
+                {t.value === undefined ? '—' : t.value.toLocaleString('en-US')}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
         {/* 3 ── Recent sign-ups ───────────────────────────────────── */}
         {stats && stats.recentRegistrations.length > 0 && (
           <View style={S.card}>
@@ -316,17 +357,6 @@ const SuperAdminDashboardScreen: React.FC = () => {
           </View>
         )}
       </ScrollView>
-      {approving && (
-        <PlanTermsSheet
-          visible
-          title={`Approve ${approving.name}`}
-          confirmLabel="Approve"
-          allowTrial
-          requestedPlan={(approving as { requestedPlan?: string | null }).requestedPlan}
-          onClose={() => setApproving(null)}
-          onConfirm={terms => void confirmApprove(approving, terms)}
-        />
-      )}
     </SafeAreaView>
   );
 };
@@ -378,27 +408,8 @@ const S = StyleSheet.create({
   divider: { borderTopWidth: 1, borderTopColor: colors.borderLight },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   queueName: { ...typography.labelLg, color: colors.textPrimary, flexShrink: 1 },
-  unsubmitted: {
-    ...typography.overline,
-    color: colors.textSecondary,
-    backgroundColor: colors.neutral100,
-    paddingHorizontal: spacing.xs,
-    paddingVertical: 2,
-    borderRadius: radius.sm,
-    overflow: 'hidden',
-  },
   queueMeta: { ...typography.bodySm, color: colors.textSecondary, marginTop: 2 },
   queueDate: { ...typography.caption, color: colors.textTertiary, marginTop: 2 },
-  approveBtn: {
-    minWidth: 84,
-    height: 36,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.sm,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  approveText: { ...typography.labelMd, color: colors.neutral0 },
 
   countGrid: {
     flexDirection: 'row',

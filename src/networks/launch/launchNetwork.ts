@@ -1,9 +1,10 @@
 // ═══════════════════════════════════════════════════════
 // FinMatrix Admin (app) — launch queues and demo requests
 // ═══════════════════════════════════════════════════════
-// What a reviewer does from a phone: decide held trials, approval and
-// activation requests, see trials about to end, and call or WhatsApp demo
-// prospects. Deeper work (extend a trial, delete an account, schedule a
+// What a reviewer does from a phone: watch trials starting in their review
+// window (start now, hold, reject), decide held trials, see trials about to
+// end, and call or WhatsApp demo prospects. Applications for full access are
+// in applicationsNetwork.ts. Deeper work (extend a trial, delete an account, schedule a
 // demo) opens the admin console. Failures keep the server's code.
 
 import axios from 'axios';
@@ -19,7 +20,7 @@ export class LaunchApiError extends Error {
   }
 }
 
-const call = async <T>(p: Promise<{ data: any }>): Promise<T> => {
+export const call = async <T>(p: Promise<{ data: any }>): Promise<T> => {
   try {
     const res = await p;
     return (res.data?.data ?? res.data) as T;
@@ -29,7 +30,8 @@ const call = async <T>(p: Promise<{ data: any }>): Promise<T> => {
   }
 };
 
-export type TrialView = 'active' | 'held' | 'approvals' | 'activations' | 'ended';
+/** starting: in the review window. approvals / activations are older views; this app shows them as Applications. */
+export type TrialView = 'starting' | 'active' | 'held' | 'approvals' | 'activations' | 'ended';
 
 export interface TrialRow {
   companyId: string;
@@ -45,7 +47,12 @@ export interface TrialRow {
   requestedPlanLabel: string | null;
   approvalNote: string | null;
   submissionId: string | null;
+  submittedAt?: string | null;
   holdReason: string | null;
+  /** When a trial in its review window starts by itself. */
+  startsAt?: string | null;
+  /** Real business, tester or not reviewed; absent from an older server. */
+  accountLabel?: 'real' | 'tester' | 'unreviewed';
   activationRequestedPlan: string | null;
   activationRequestedPlanLabel: string | null;
   activationNote: string | null;
@@ -58,6 +65,8 @@ export interface TrialCounts {
   activeTrials: number;
   trialsEndingIn7Days: number;
   heldTrials: number;
+  /** In the review window; absent from an older server. */
+  startingTrials?: number;
   approvalRequests: number;
   activationRequests: number;
 }
@@ -67,6 +76,9 @@ export const approveSubmission = (id: string, terms: PlanTerms = {}) =>
   call(api.patch(`/admin/payment-submissions/${id}/approve`, terms));
 export const rejectSubmission = (id: string, reason: string) =>
   call(api.patch(`/admin/payment-submissions/${id}/reject`, { reason }));
+/** Stops a trial in its review window from starting by itself; it waits under Held. */
+export const holdTrial = (submissionId: string, reason?: string) =>
+  call(api.post(`/admin/trials/${submissionId}/hold`, reason ? { reason } : {}));
 export const approveCompany = (id: string, terms: PlanTerms) => call(api.patch(`/admin/companies/${id}/approve`, terms));
 export const rejectCompany = (id: string, reason: string) => call(api.patch(`/admin/companies/${id}/reject`, { reason }));
 export const suspendCompany = (id: string, reason: string) => call(api.patch(`/admin/companies/${id}/suspend`, { reason }));
@@ -102,5 +114,12 @@ export const listDemoRequests = (status?: string) =>
   call<{ items: DemoRequest[]; counts: Partial<Record<DemoStatus, number>> }>(
     api.get('/admin/demo-requests', { params: { limit: 50, ...(status ? { status } : {}) } }),
   );
+/** How many demo requests nobody has answered yet: the More tab's badge. */
+export const countNewDemoRequests = async () => {
+  const r = await call<{ counts: Partial<Record<DemoStatus, number>> }>(
+    api.get('/admin/demo-requests', { params: { status: 'new', limit: 1 } }),
+  );
+  return r.counts?.new ?? 0;
+};
 export const setDemoStatus = (id: string, status: DemoStatus) =>
   call(api.patch(`/admin/demo-requests/${id}/status`, { status }));

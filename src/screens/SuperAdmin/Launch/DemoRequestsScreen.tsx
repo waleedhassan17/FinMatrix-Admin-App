@@ -6,12 +6,20 @@
 // notes and the trial invite open the admin console.
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AdminErrorState, AdminInlineError, AdminScreenHeader } from '../../../components/admin/AdminUI';
+import {
+  AdminErrorState,
+  AdminInlineError,
+  AdminScreenHeader,
+  AdminBackButton,
+  type AdminBackNav,
+} from '../../../components/admin/AdminUI';
 import { listDemoRequests, setDemoStatus, type DemoRequest, type DemoStatus } from '../../../networks/launch/launchNetwork';
 import { THEME } from '../../../theme';
+// Web-safe: react-native's Alert does nothing in the web build.
+import { Alert } from '../../../utils/alert';
 import { consoleLink, waLink } from '../../../utils/consoleUrl';
 
 const { colors, radius, spacing, typography } = THEME;
@@ -28,7 +36,8 @@ const pkt = (iso: string | null) =>
     ? new Date(iso).toLocaleString('en-GB', { timeZone: 'Asia/Karachi', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true })
     : '—';
 
-const DemoRequestsScreen: React.FC = () => {
+// Opened from More, so it carries a back arrow.
+const DemoRequestsScreen: React.FC<{ navigation?: AdminBackNav }> = ({ navigation }) => {
   const [filter, setFilter] = useState<DemoStatus | ''>('new');
   const [rows, setRows] = useState<DemoRequest[]>([]);
   const [counts, setCounts] = useState<Partial<Record<DemoStatus, number>>>({});
@@ -79,7 +88,11 @@ const DemoRequestsScreen: React.FC = () => {
 
   return (
     <SafeAreaView style={S.container} edges={['top']}>
-      <AdminScreenHeader title="Demo requests" subtitle="Pakistan time" />
+      <AdminScreenHeader
+        left={<AdminBackButton navigation={navigation} />}
+        title="Demo requests"
+        subtitle="Pakistan time"
+      />
       <View style={S.tabs}>
         {FILTERS.map(f => (
           <Pressable

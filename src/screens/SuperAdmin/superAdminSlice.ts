@@ -4,6 +4,7 @@
 
 import { createAppSlice } from '@store/createAppSlice';
 import type { PayloadAction } from '@reduxjs/toolkit';
+import type { CompanyLabel } from '../../models/companyLabel';
 import {
   getSuperAdminStatsAPI,
   getAllCompaniesAPI,
@@ -62,6 +63,8 @@ export interface SuperAdminState {
   companiesTrial: boolean | undefined;
   /** What the Companies search box holds; '' means no search. */
   companiesSearch: string;
+  /** Real business / not reviewed / tester; 'all' sends no label. */
+  companiesLabel: CompanyLabel | 'all';
   companiesError: string;
 
   plans: SubscriptionPlan[];
@@ -112,6 +115,7 @@ const initialState: SuperAdminState = {
   companiesFilter: 'all',
   companiesTrial: undefined,
   companiesSearch: '',
+  companiesLabel: 'all',
   companiesError: '',
 
   plans: [],
@@ -149,6 +153,30 @@ export const superAdminSlice = createAppSlice({
       state.companiesPage = 1;
     }),
 
+    setCompaniesLabel: create.reducer(
+      (state, action: PayloadAction<CompanyLabel | 'all'>) => {
+        state.companiesLabel = action.payload;
+        state.companiesPage = 1;
+        state.companies = [];
+      },
+    ),
+
+    /** After a label change: the rows on screen show their new label at once. */
+    setCompanyLabelsLocal: create.reducer(
+      (state, action: PayloadAction<{ ids: string[]; label: CompanyLabel }>) => {
+        const ids = new Set(action.payload.ids);
+        for (const c of state.companies) {
+          if (!ids.has(c.id)) continue;
+          c.accountLabel = action.payload.label;
+          c.isDemo = action.payload.label === 'tester';
+        }
+        if (state.detail && ids.has(state.detail.id)) {
+          state.detail.accountLabel = action.payload.label;
+          state.detail.isDemo = action.payload.label === 'tester';
+        }
+      },
+    ),
+
     setCompaniesTrial: create.reducer(
       (state, action: PayloadAction<boolean | undefined>) => {
         state.companiesTrial = action.payload;
@@ -180,7 +208,9 @@ export const superAdminSlice = createAppSlice({
 
     loadCompanies: create.asyncThunk(
       async (
-        args: { page?: number; filter?: string; isTrial?: boolean; search?: string } | undefined,
+        args:
+          | { page?: number; filter?: string; isTrial?: boolean; search?: string; label?: CompanyLabel | 'all' }
+          | undefined,
         { getState },
       ) => {
         const state = (getState() as { superAdmin: SuperAdminState }).superAdmin;
@@ -189,12 +219,14 @@ export const superAdminSlice = createAppSlice({
         const isTrial =
           args && 'isTrial' in args ? args.isTrial : state.companiesTrial;
         const search = args?.search ?? state.companiesSearch;
+        const label = args?.label ?? state.companiesLabel;
         const res = await getAllCompaniesAPI(
           page,
           20,
           filter === 'all' ? undefined : filter,
           isTrial,
           search,
+          label === 'all' ? undefined : label,
         );
         return { ...companyListResponseSerializer(res), page };
       },
@@ -412,6 +444,7 @@ export const superAdminSlice = createAppSlice({
     selectCompaniesFilter: s => s.companiesFilter,
     selectCompaniesTrial: s => s.companiesTrial,
     selectCompaniesSearch: s => s.companiesSearch,
+    selectCompaniesLabel: s => s.companiesLabel,
     selectCompaniesError: s => s.companiesError,
     selectPlans: s => s.plans,
     selectPlansStatus: s => s.plansStatus,
@@ -433,6 +466,8 @@ export const superAdminSlice = createAppSlice({
 export const {
   setCompaniesFilter,
   setCompaniesTrial,
+  setCompaniesLabel,
+  setCompanyLabelsLocal,
   setCompaniesSearch,
   loadPlatformStats,
   loadCompanies,
@@ -457,6 +492,7 @@ export const {
   selectCompaniesFilter,
   selectCompaniesTrial,
   selectCompaniesSearch,
+  selectCompaniesLabel,
   selectCompaniesError,
   selectPlans,
   selectPlansStatus,

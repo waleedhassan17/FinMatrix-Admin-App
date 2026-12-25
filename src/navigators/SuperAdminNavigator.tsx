@@ -3,24 +3,25 @@
 // QuickBooks-inspired platform control panel
 // ═══════════════════════════════════════════════════════
 
-import React from 'react';
-import { View, Text, StyleSheet, Platform } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { AppState, View, Text, StyleSheet } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import type { NavigatorScreenParams } from '@react-navigation/native';
 import { Feather } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import SuperAdminDashboardScreen from '../screens/SuperAdmin/SuperAdminDashboardScreen';
 import CompaniesStackNavigator, {
   type CompaniesStackParamList,
 } from './CompaniesStackNavigator';
-import RevenueAnalyticsScreen from '../screens/SuperAdmin/Analytics/RevenueAnalyticsScreen';
-import SubscriptionPlansScreen from '../screens/SuperAdmin/SubscriptionPlans/SubscriptionPlansScreen';
-import PaymentSubmissionsScreen from '../screens/SuperAdmin/PaymentSubmissions/PaymentSubmissionsScreen';
-import AdminSettingsScreen from '../screens/SuperAdmin/AdminSettings/AdminSettingsScreen';
 import LaunchQueuesScreen from '../screens/SuperAdmin/Launch/LaunchQueuesScreen';
-import DemoRequestsScreen from '../screens/SuperAdmin/Launch/DemoRequestsScreen';
+import ApplicationsStackNavigator, {
+  type ApplicationsStackParamList,
+} from './ApplicationsStackNavigator';
+import { getApplicationCounts } from '../networks/launch/applicationsNetwork';
+import { countNewDemoRequests, getTrialCounts } from '../networks/launch/launchNetwork';
+import MoreStackNavigator, { type MoreStackParamList } from './MoreStackNavigator';
 import { THEME } from '../theme';
-import { BILLING_DISABLED_BUILD } from '../utils/featureFlags';
 
 /**
  * Companies is a NESTED NAVIGATOR now, and its entry is typed to say so.
@@ -37,12 +38,10 @@ import { BILLING_DISABLED_BUILD } from '../utils/featureFlags';
 export type SuperAdminTabParamList = {
   Dashboard: undefined;
   Companies: NavigatorScreenParams<CompaniesStackParamList> | undefined;
-  Queues: undefined;
-  Demos: undefined;
-  Payments: undefined;
-  Analytics: undefined;
-  Plans: undefined;
-  Settings: undefined;
+  Applications: NavigatorScreenParams<ApplicationsStackParamList> | undefined;
+  Queues: { view?: 'starting' | 'held' | 'ending' } | undefined;
+  /** Demo requests, settings, and in a build that sells, payments and plans. */
+  More: NavigatorScreenParams<MoreStackParamList> | undefined;
 };
 
 const Tab = createBottomTabNavigator<SuperAdminTabParamList>();
@@ -51,12 +50,9 @@ const Tab = createBottomTabNavigator<SuperAdminTabParamList>();
 const TAB_CONFIG: Record<string, { icon: string; label: string }> = {
   Dashboard: { icon: 'grid', label: 'Dashboard' },
   Companies: { icon: 'briefcase', label: 'Companies' },
+  Applications: { icon: 'clipboard', label: 'Applications' },
   Queues: { icon: 'gift', label: 'Trials' },
-  Demos: { icon: 'calendar', label: 'Demos' },
-  Payments: { icon: 'check-square', label: 'Payments' },
-  Analytics: { icon: 'bar-chart-2', label: 'Analytics' },
-  Plans: { icon: 'credit-card', label: 'Plans' },
-  Settings: { icon: 'settings', label: 'Settings' }
+  More: { icon: 'menu', label: 'More' },
 };
 
 // ── Custom Tab Bar Icon ───────────────────────────────
@@ -73,7 +69,63 @@ const TabIcon: React.FC<{
   );
 };
 
-const SuperAdminNavigator: React.FC = () => (
+/**
+ * What waits on a person: new applications (testers left out), trials held
+ * for review, and demo requests nobody has answered (on More). Trials in their
+ * review window start by themselves and are not counted. Polled every minute while the app is in front; a failed poll keeps
+ * the last numbers rather than clearing them.
+ */
+const useQueueBadges = () => {
+  const [badges, setBadges] = useState<{ applications?: number; held?: number; demos?: number }>({});
+  useEffect(() => {
+    let live = true;
+    const poll = () => {
+      if (AppState.currentState !== 'active') return;
+      void Promise.allSettled([getApplicationCounts(), getTrialCounts(), countNewDemoRequests()]).then(
+        ([apps, trials, demos]) => {
+          if (!live) return;
+          setBadges(prev => ({
+            applications: apps.status === 'fulfilled' ? apps.value.submitted : prev.applications,
+            held: trials.status === 'fulfilled' ? trials.value.heldTrials : prev.held,
+            demos: demos.status === 'fulfilled' ? demos.value : prev.demos,
+          }));
+        },
+      );
+    };
+    poll();
+    const t = setInterval(poll, 60_000);
+    const sub = AppState.addEventListener('change', s => s === 'active' && poll());
+    return () => {
+      live = false;
+      clearInterval(t);
+      sub.remove();
+    };
+  }, []);
+  return badges;
+};
+
+const badge = (n: number | undefined) => (n && n > 0 ? (n > 99 ? '99+' : n) : undefined);
+
+/**
+ * The bar is sized from what it holds: each tab pads 5 above and below an
+ * icon (28) and a label (1 + 16), and the bar adds 4 above and below and a
+ * hairline. The phone's own inset (gesture bar, home indicator) goes under
+ * that, not into it. A fixed 62 shaved the bottom off every label.
+ */
+const TAB_CONTENT_HEIGHT = 5 + 28 + 1 + 16 + 5;
+const TAB_BAR_PADDING = 4;
+
+const SuperAdminNavigator: React.FC = () => {
+  const badges = useQueueBadges();
+  const insets = useSafeAreaInsets();
+  const tabBarStyle = [
+    TS.tabBar,
+    {
+      height: TAB_CONTENT_HEIGHT + TAB_BAR_PADDING * 2 + 1 + insets.bottom,
+      paddingBottom: TAB_BAR_PADDING + insets.bottom,
+    },
+  ];
+  return (
   <Tab.Navigator
     id="SuperAdminTabs"
     screenOptions={({ route }) => ({
@@ -81,12 +133,14 @@ const SuperAdminNavigator: React.FC = () => (
       tabBarIcon: ({ focused, color }) => (
         <TabIcon routeName={route.name} focused={focused} color={color} />
       ),
-      tabBarLabel: ({ focused, color }) => (
-        <Text style={[TS.tabLabel, { color }]}>
+      tabBarLabel: ({ color }) => (
+        // Five tabs share a phone's width: a long label shrinks to fit on one
+        // line rather than wrapping under its icon.
+        <Text style={[TS.tabLabel, { color }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
           {TAB_CONFIG[route.name]?.label ?? route.name}
         </Text>
       ),
-      tabBarStyle: TS.tabBar,
+      tabBarStyle,
       tabBarActiveTintColor: THEME.colors.info,
       tabBarInactiveTintColor: THEME.colors.textTertiary,
       tabBarHideOnKeyboard: true,
@@ -94,30 +148,23 @@ const SuperAdminNavigator: React.FC = () => (
   >
     <Tab.Screen name="Dashboard" component={SuperAdminDashboardScreen} />
     <Tab.Screen name="Companies" component={CompaniesStackNavigator} />
-    <Tab.Screen name="Queues" component={LaunchQueuesScreen} />
-    <Tab.Screen name="Demos" component={DemoRequestsScreen} />
-    {/* BILLING-DISABLED BUILD: nothing is sold, so there are no payments to
-        verify, no revenue to chart and no plans to edit. The screens are
-        unregistered, not deleted — flipping the flag brings them back. */}
-    {!BILLING_DISABLED_BUILD && (
-      <>
-        <Tab.Screen name="Payments" component={PaymentSubmissionsScreen} />
-        <Tab.Screen name="Analytics" component={RevenueAnalyticsScreen} />
-        <Tab.Screen name="Plans" component={SubscriptionPlansScreen} />
-      </>
-    )}
-    <Tab.Screen name="Settings" component={AdminSettingsScreen} />
+    <Tab.Screen
+      name="Applications"
+      component={ApplicationsStackNavigator}
+      options={{ tabBarBadge: badge(badges.applications) }}
+    />
+    <Tab.Screen name="Queues" component={LaunchQueuesScreen} options={{ tabBarBadge: badge(badges.held) }} />
+    <Tab.Screen name="More" component={MoreStackNavigator} options={{ tabBarBadge: badge(badges.demos) }} />
   </Tab.Navigator>
-);
+  );
+};
 
 const TS = StyleSheet.create({
   tabBar: {
     backgroundColor: THEME.colors.neutral0,
     borderTopWidth: 1,
     borderTopColor: THEME.colors.border,
-    height: Platform.OS === 'ios' ? 80 : 62,
-    paddingBottom: Platform.OS === 'ios' ? 24 : 8,
-    paddingTop: 6,
+    paddingTop: TAB_BAR_PADDING,
     elevation: 8,
     shadowColor: THEME.colors.neutral900,
     shadowOffset: { width: 0, height: -2 },
@@ -134,8 +181,13 @@ const TS = StyleSheet.create({
   iconWrapActive: {
     backgroundColor: THEME.colors.infoLight
   },
+  // Overline's size and weight, in sentence case and without its tracking, so
+  // "Applications" fits a fifth of a phone; on the line height of labelSm.
   tabLabel: {
     ...THEME.typography.overline,
+    textTransform: 'none',
+    letterSpacing: 0,
+    lineHeight: THEME.typography.labelSm.lineHeight,
     marginTop: 1
   },
 });

@@ -24,7 +24,11 @@ import { authForgotPassword } from '../../../networks/auth/authNetwork';
 import { runExpiryScanAPI } from '../../../networks/billing/billingNetwork';
 import { THEME, statusStyle } from '../../../theme';
 import packageJson from '../../../../package.json';
-import { AdminScreenHeader } from '../../../components/admin/AdminUI';
+import {
+  AdminScreenHeader,
+  AdminBackButton,
+  type AdminBackNav,
+} from '../../../components/admin/AdminUI';
 import { DevicesSection } from './DevicesSection';
 
 // Design-system tokens (see src/theme/theme.ts).
@@ -85,7 +89,8 @@ const SettingRow: React.FC<{
 // ═══════════════════════════════════════════════════════
 // MAIN SCREEN
 // ═══════════════════════════════════════════════════════
-const AdminSettingsScreen: React.FC = () => {
+// Opened from More, so it carries a back arrow.
+const AdminSettingsScreen: React.FC<{ navigation?: AdminBackNav }> = ({ navigation }) => {
   const insets = useSafeAreaInsets();
   const user = useAppSelector(selectUser);
   const displayName = user?.displayName ?? 'Admin';
@@ -168,7 +173,11 @@ const AdminSettingsScreen: React.FC = () => {
       <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
 
       {/* Header */}
-      <AdminScreenHeader title="Settings" subtitle="Platform configuration" />
+      <AdminScreenHeader
+        left={<AdminBackButton navigation={navigation} />}
+        title="Settings"
+        subtitle="Platform configuration"
+      />
 
       <ScrollView
         contentContainerStyle={[S.content, { paddingBottom: insets.bottom + 24 }]}

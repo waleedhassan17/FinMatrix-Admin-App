@@ -36,6 +36,8 @@ import {
   AdminScreenHeader,
   AdminEmptyState,
   AdminErrorState,
+  AdminBackButton,
+  type AdminBackNav,
 } from '../../../components/admin/AdminUI';
 
 // Design-system tokens (see src/theme/theme.ts).
@@ -94,7 +96,8 @@ const FILTERS: { key: FilterKey; label: string }[] = [
 // Card-shaped rows, so a window of 20 is already a long scroll.
 const PAGE_SIZE = 20;
 
-const PaymentSubmissionsScreen: React.FC = () => {
+// Opened from More, so it carries a back arrow.
+const PaymentSubmissionsScreen: React.FC<{ navigation?: AdminBackNav }> = ({ navigation }) => {
   const [filter, setFilter] = useState<FilterKey>('submitted');
   const [kindFilter, setKindFilter] = useState<KindKey>('all');
   const [rows, setRows] = useState<PaymentSubmissionView[]>([]);
@@ -210,6 +213,7 @@ const PaymentSubmissionsScreen: React.FC = () => {
       <StatusBar barStyle="light-content" backgroundColor={HEADER_NAVY[0]} />
       <View style={S.body}>
         <AdminScreenHeader
+          left={<AdminBackButton navigation={navigation} />}
           title="Payment Verification"
           subtitle="Review manual bank-transfer submissions"
         />
