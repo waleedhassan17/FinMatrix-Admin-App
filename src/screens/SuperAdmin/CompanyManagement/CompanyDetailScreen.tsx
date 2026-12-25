@@ -9,9 +9,17 @@
 // The endpoint returns the company entity plus its members and its
 // subscription history, and it is a pushed screen rather than a modal because
 // there is now more here than a modal should hold.
+//
+// Suspend and Reactivate, in the console's words: Suspend asks for a reason
+// (emailed to the owner) and signs everyone out at once; Reactivate lets them
+// back in exactly as they were. A company whose plan ended (inactive, not
+// suspended) is put back on a plan with "Activate plan". A company scheduled
+// for deletion explains itself and offers no status change: it is restored
+// in the admin console.
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Linking,
   View,
   Text,
   StyleSheet,
@@ -33,7 +41,14 @@ import { THEME, statusStyle } from '../../../theme';
 import PlanTermsSheet from '../../../components/PlanTermsSheet';
 import type { PlanTerms } from '../../../networks/billing/superAdminNetwork';
 import { BILLING_DISABLED_BUILD } from '../../../utils/featureFlags';
-import { companyStage, companyStatusLabel } from '../../../utils/companyStatus';
+import {
+  companyStage,
+  companyStatusLabel,
+  deletionHoldsAccount,
+  deletionLabel,
+  deletionTone,
+} from '../../../utils/companyStatus';
+import { consoleLink } from '../../../utils/consoleUrl';
 import {
   AdminScreenHeader,
   AdminErrorState,
@@ -63,6 +78,15 @@ const REJECT_REASONS = [
   'Duplicate registration',
   'Policy violation',
   'Suspicious activity',
+];
+
+/** Why a company is suspended; each reaches the owner verbatim. */
+export const SUSPEND_REASONS = [
+  'Payment overdue',
+  'Suspicious activity',
+  'Policy violation',
+  'Asked by the owner',
+  'Under review',
 ];
 
 const { colors, radius, spacing, typography } = THEME;
@@ -233,9 +257,11 @@ const CompanyDetailScreen: React.FC<Props> = ({ route, navigation }) => {
 
   const [refreshing, setRefreshing] = useState(false);
   const [overrideOpen, setOverrideOpen] = useState(false);
-  const [rejectOpen, setRejectOpen] = useState(false);
+  // The reason sheet, for a rejection or a suspension.
+  const [reasonFor, setReasonFor] = useState<'reject' | 'suspend' | null>(null);
   // Approving needs a plan and an end date (or a trial) — see PlanTermsSheet.
-  const [termsOpen, setTermsOpen] = useState(false);
+  // So does putting a company whose plan ended back on one.
+  const [termsFor, setTermsFor] = useState<'approve' | 'activate' | null>(null);
   const [reason, setReason] = useState('');
 
   // Its applications for full access; a failure leaves the card saying so
@@ -320,6 +346,8 @@ const CompanyDetailScreen: React.FC<Props> = ({ route, navigation }) => {
   );
 
   const isLoading = status === 'loading' && !company;
+  const deletion = company?.deletion ?? null;
+  const held = deletionHoldsAccount(deletion);
 
   return (
     <SafeAreaView style={S.container} edges={['top']}>
@@ -352,7 +380,8 @@ const CompanyDetailScreen: React.FC<Props> = ({ route, navigation }) => {
           }
         >
           <View style={S.statusRow}>
-            <StatusPill status={norm} label={companyStatusLabel(company.status)} />
+            <StatusPill status={norm} label={companyStatusLabel(company.status, company)} />
+            {held && deletion ? <StatusPill status={deletionTone(deletion)} label={deletionLabel(deletion)} /> : null}
             <LabelPill row={company} />
             {!BILLING_DISABLED_BUILD && company.isTrial ? (
               <View style={[S.trialPill, { backgroundColor: statusStyle('pending').bg }]}>
@@ -362,6 +391,43 @@ const CompanyDetailScreen: React.FC<Props> = ({ route, navigation }) => {
               </View>
             ) : null}
           </View>
+
+          {held && deletion ? (
+            <View style={S.card} testID="deletion-notice">
+              <Text style={S.cardTitle}>
+                {deletion.status === 'failed'
+                  ? 'Deletion did not finish'
+                  : deletion.purgeAfter
+                    ? 'Scheduled for deletion'
+                    : 'Being deleted'}
+              </Text>
+              <Text style={S.noticeText}>
+                {deletion.status === 'failed'
+                  ? `Nothing was deleted, and the company stays locked${deletion.error ? `: ${deletion.error}` : '.'}`
+                  : deletion.purgeAfter
+                    ? `Everyone is signed out. The company and all of its data will be deleted on ${fmtDate(deletion.purgeAfter)}. Restore it in the admin console any time before then.`
+                    : 'This takes a minute.'}
+              </Text>
+              <Text style={S.muted}>
+                Reason: {deletion.reason} · Requested {fmtDate(deletion.requestedAt)}
+              </Text>
+              <TouchableOpacity
+                style={S.consoleBtn}
+                onPress={() => Linking.openURL(consoleLink(`/companies/${company.id}`))}
+                accessibilityRole="button"
+              >
+                <Text style={S.consoleBtnText}>Open in admin console</Text>
+              </TouchableOpacity>
+            </View>
+          ) : company.suspendedAt ? (
+            <View style={S.card} testID="suspension-notice">
+              <Text style={S.cardTitle}>Suspended {fmtDate(company.suspendedAt)}</Text>
+              <Text style={S.noticeText}>
+                {company.suspensionReason ?? 'No reason was recorded.'} The owner and their team cannot sign in until
+                you reactivate it.
+              </Text>
+            </View>
+          ) : null}
 
           {company.rejectionReason ? (
             <View style={S.rejectionBox}>
@@ -511,6 +577,8 @@ const CompanyDetailScreen: React.FC<Props> = ({ route, navigation }) => {
             </View>
           )}
 
+          {/* A deletion holds the account: nothing to change here. */}
+          {held ? null : (
           <View style={S.actions}>
             {norm === 'pending' ? (
               <>
@@ -519,7 +587,7 @@ const CompanyDetailScreen: React.FC<Props> = ({ route, navigation }) => {
                   disabled={actionStatus === 'loading'}
                   onPress={() => {
                     setReason('');
-                    setRejectOpen(true);
+                    setReasonFor('reject');
                   }}
                 >
                   <Text style={S.actionDangerText}>Reject</Text>
@@ -527,9 +595,7 @@ const CompanyDetailScreen: React.FC<Props> = ({ route, navigation }) => {
                 <TouchableOpacity
                   style={[S.actionBtn, S.actionPrimary]}
                   disabled={actionStatus === 'loading'}
-                  onPress={() =>
-                    setTermsOpen(true)
-                  }
+                  onPress={() => setTermsFor('approve')}
                 >
                   <Text style={S.actionPrimaryText}>Approve</Text>
                 </TouchableOpacity>
@@ -538,80 +604,93 @@ const CompanyDetailScreen: React.FC<Props> = ({ route, navigation }) => {
               <TouchableOpacity
                 style={[S.actionBtn, S.actionDanger]}
                 disabled={actionStatus === 'loading'}
-                onPress={() =>
-                  confirmThen(
-                    `Deactivate ${company.name}?`,
-                    'The owner and their team lose access at once and cannot sign in until you activate the company again. Nothing is deleted. We email the owner.',
-                    'Deactivate',
-                    () =>
-                      decide(
-                        'inactive',
-                        'Deactivated',
-                        `${company.name} can no longer sign in. The owner has been emailed.`,
-                      ),
-                    true,
-                  )
-                }
+                onPress={() => {
+                  setReason('');
+                  setReasonFor('suspend');
+                }}
               >
-                <Text style={S.actionDangerText}>Deactivate</Text>
+                <Text style={S.actionDangerText}>Suspend</Text>
               </TouchableOpacity>
-            ) : (
-              // Deactivated → Activate; rejected → Approve (a rejection can be
-              // reconsidered without the owner registering again).
+            ) : norm === 'rejected' ? (
+              // A rejection can be reconsidered without the owner registering again.
+              <TouchableOpacity
+                style={[S.actionBtn, S.actionPrimary]}
+                disabled={actionStatus === 'loading'}
+                onPress={() => setTermsFor('approve')}
+              >
+                <Text style={S.actionPrimaryText}>Approve</Text>
+              </TouchableOpacity>
+            ) : company.suspendedAt ? (
               <TouchableOpacity
                 style={[S.actionBtn, S.actionPrimary]}
                 disabled={actionStatus === 'loading'}
                 onPress={() =>
-                  norm === 'rejected'
-                    ? setTermsOpen(true)
-                    : confirmThen(
-                        `Activate ${company.name}?`,
-                        'The owner and their team can sign in again straight away, with all their data as they left it. We email the owner.',
-                        'Activate',
-                        () => decide('active', 'Activated', `${company.name} is active again. The owner has been emailed.`),
-                      )
+                  confirmThen(
+                    `Reactivate ${company.name}?`,
+                    'The owner and their team can sign in again straight away, with all their data as they left it. We email the owner.',
+                    'Reactivate',
+                    () => decide('active', 'Reactivated', `${company.name} can sign in again. The owner has been emailed.`),
+                  )
                 }
               >
-                <Text style={S.actionPrimaryText}>{norm === 'rejected' ? 'Approve' : 'Activate'}</Text>
+                <Text style={S.actionPrimaryText}>Reactivate</Text>
+              </TouchableOpacity>
+            ) : (
+              // Not suspended: its plan ended, so it needs a plan (the server
+              // refuses a bare "active" for an expired plan).
+              <TouchableOpacity
+                style={[S.actionBtn, S.actionPrimary]}
+                disabled={actionStatus === 'loading'}
+                onPress={() => setTermsFor('activate')}
+              >
+                <Text style={S.actionPrimaryText}>Activate plan</Text>
               </TouchableOpacity>
             )}
           </View>
+          )}
         </ScrollView>
       )}
 
       {company && (
         <PlanTermsSheet
-          visible={termsOpen}
-          title={`Approve ${company.name}`}
-          confirmLabel="Approve"
-          allowTrial
+          visible={termsFor !== null}
+          title={termsFor === 'activate' ? `Activate a plan for ${company.name}` : `Approve ${company.name}`}
+          confirmLabel={termsFor === 'activate' ? 'Activate plan' : 'Approve'}
+          allowTrial={termsFor !== 'activate'}
           requestedPlan={(company as { requestedPlan?: string | null }).requestedPlan}
           busy={actionStatus === 'loading'}
-          onClose={() => setTermsOpen(false)}
+          onClose={() => setTermsFor(null)}
           onConfirm={async terms => {
-            setTermsOpen(false);
-            await decide('active', 'Approved', `${company.name} has been approved. The owner has been emailed.`, undefined, terms);
+            const mode = termsFor;
+            setTermsFor(null);
+            await (mode === 'activate'
+              ? decide('active', 'Plan activated', `${company.name} is on its new plan. The owner has been emailed.`, undefined, terms)
+              : decide('active', 'Approved', `${company.name} has been approved. The owner has been emailed.`, undefined, terms));
           }}
         />
       )}
 
-      {/* The server returns 400 when a rejection carries no reason, and the
-          reason reaches the owner verbatim -- so this is a real input rather
-          than a confirm. */}
+      {/* A rejection or a suspension. Both reasons reach the owner verbatim
+          (the server refuses a rejection without one), so this is a real
+          input rather than a confirm. */}
       <Modal
-        visible={rejectOpen}
+        visible={reasonFor !== null}
         transparent
         animationType="fade"
-        onRequestClose={() => setRejectOpen(false)}
+        onRequestClose={() => setReasonFor(null)}
       >
         <View style={S.sheetOverlay}>
           <View style={S.sheet}>
-            <Text style={S.sheetTitle}>Reject this company?</Text>
+            <Text style={S.sheetTitle}>
+              {reasonFor === 'suspend' ? `Suspend ${company?.name ?? 'this company'}?` : 'Reject this company?'}
+            </Text>
             <Text style={S.sheetBody}>
-              This reason reaches the owner, so write it for them.
+              {reasonFor === 'suspend'
+                ? 'The owner and their team are signed out at once and cannot sign in until you reactivate the company. Nothing is deleted. We email the owner this reason.'
+                : 'This reason reaches the owner, so write it for them.'}
             </Text>
             <View style={S.typeRow}>
-              {REJECT_REASONS.map(r => (
+              {(reasonFor === 'suspend' ? SUSPEND_REASONS : REJECT_REASONS).map(r => (
                 <TouchableOpacity
                   key={r}
                   onPress={() => setReason(r)}
@@ -632,7 +711,7 @@ const CompanyDetailScreen: React.FC<Props> = ({ route, navigation }) => {
               style={S.reasonInput}
             />
             <View style={S.sheetActions}>
-              <TouchableOpacity onPress={() => setRejectOpen(false)} style={S.sheetCancel}>
+              <TouchableOpacity onPress={() => setReasonFor(null)} style={S.sheetCancel}>
                 <Text style={S.sheetCancelText}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -643,16 +722,24 @@ const CompanyDetailScreen: React.FC<Props> = ({ route, navigation }) => {
                   (reason.trim().length < 3 || actionStatus === 'loading') && S.sheetSaveDisabled,
                 ]}
                 onPress={async () => {
-                  setRejectOpen(false);
-                  await decide(
-                    'rejected',
-                    'Rejected',
-                    `${company?.name ?? 'The company'} has been rejected.`,
-                    reason.trim(),
-                  );
+                  const mode = reasonFor;
+                  setReasonFor(null);
+                  await (mode === 'suspend'
+                    ? decide(
+                        'inactive',
+                        'Suspended',
+                        `${company?.name ?? 'The company'} is signed out and cannot sign in until you reactivate it. The owner has been emailed the reason.`,
+                        reason.trim(),
+                      )
+                    : decide(
+                        'rejected',
+                        'Rejected',
+                        `${company?.name ?? 'The company'} has been rejected.`,
+                        reason.trim(),
+                      ));
                 }}
               >
-                <Text style={S.sheetSaveText}>Reject</Text>
+                <Text style={S.sheetSaveText}>{reasonFor === 'suspend' ? 'Suspend' : 'Reject'}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -696,6 +783,18 @@ const S = StyleSheet.create({
     gap: spacing.xxs,
   },
   rejectionLabel: { ...typography.labelSm, color: colors.danger },
+  noticeText: { ...typography.bodySm, color: colors.textPrimary },
+  consoleBtn: {
+    alignSelf: 'flex-start',
+    minHeight: 48,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.md,
+    marginTop: spacing.xs,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  consoleBtnText: { ...typography.labelMd, color: colors.textPrimary },
   rejectionText: { ...typography.bodySm, color: colors.textPrimary },
 
   card: {
@@ -742,7 +841,9 @@ const S = StyleSheet.create({
   actions: { flexDirection: 'row', gap: spacing.sm },
   actionBtn: {
     flex: 1,
+    minHeight: 48,
     alignItems: 'center',
+    justifyContent: 'center',
     paddingVertical: spacing.sm,
     borderRadius: radius.md,
   },

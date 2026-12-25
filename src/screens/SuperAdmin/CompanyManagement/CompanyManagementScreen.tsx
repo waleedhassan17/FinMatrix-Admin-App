@@ -34,7 +34,13 @@ import { THEME, statusStyle } from '../../../theme';
 import PlanTermsSheet from '../../../components/PlanTermsSheet';
 import type { PlanTerms } from '../../../networks/billing/superAdminNetwork';
 import { BILLING_DISABLED_BUILD } from '../../../utils/featureFlags';
-import { companyStage, companyStatusLabel } from '../../../utils/companyStatus';
+import {
+  companyStage,
+  companyStatusLabel,
+  deletionHoldsAccount,
+  deletionLabel,
+  deletionTone,
+} from '../../../utils/companyStatus';
 import {
   AdminScreenHeader,
   AdminEmptyState,
@@ -81,7 +87,7 @@ const FILTERS = [
   { label: 'All', value: 'all' },
   { label: 'Awaiting approval', value: 'pending' },
   { label: 'Active', value: 'active' },
-  { label: 'Deactivated', value: 'inactive' },
+  { label: 'Suspended or inactive', value: 'inactive' },
   { label: 'Rejected', value: 'rejected' },
 ];
 
@@ -112,6 +118,17 @@ const REJECT_REASONS = [
   'Suspicious activity',
 ];
 
+/** Why a company is suspended; each reaches the owner verbatim (as on its page). */
+const SUSPEND_REASONS = [
+  'Payment overdue',
+  'Suspicious activity',
+  'Policy violation',
+  'Asked by the owner',
+  'Under review',
+];
+
+type ReviewAction = 'approve' | 'reject' | 'suspend' | 'reactivate' | 'activatePlan';
+
 
 // ── Review Modal ──────────────────────────────────────
 const ReviewModal: React.FC<{
@@ -122,11 +139,15 @@ const ReviewModal: React.FC<{
   // stop its spinner even when the parent keeps it open after a failure.
   onApprove: () => Promise<void>;
   onReject: (reason: string) => Promise<void>;
-  onDeactivate: () => Promise<void>;
+  /** Suspend: everyone signed out at once; the reason is emailed to the owner. */
+  onSuspend: (reason: string) => Promise<void>;
+  /** A suspended company, back exactly as it was. */
   onReactivate: () => Promise<void>;
-}> = ({ visible, company, onClose, onApprove, onReject, onDeactivate, onReactivate }) => {
+  /** A company whose plan ended: opens the plan sheet. */
+  onActivatePlan: () => Promise<void>;
+}> = ({ visible, company, onClose, onApprove, onReject, onSuspend, onReactivate, onActivatePlan }) => {
   const [tab, setTab] = useState<'info' | 'action'>('info');
-  const [action, setAction] = useState<'approve' | 'reject' | 'deactivate' | 'reactivate' | null>(null);
+  const [action, setAction] = useState<ReviewAction | null>(null);
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const scaleAnim = useRef(new Animated.Value(0.9)).current;
@@ -149,18 +170,23 @@ const ReviewModal: React.FC<{
   // Normalize status onto the canonical model to pick the available actions.
   // A never-submitted company is 'pending' here: it needs the same decision.
   const norm = companyStage(company.status);
+  // Waiting to be deleted (or a deletion that failed): restored in the admin
+  // console, and the server refuses any status change meanwhile.
+  const held = deletionHoldsAccount(company.deletion);
+  const needsReason = action === 'reject' || action === 'suspend';
 
   const handleSubmit = async () => {
-    if (action === 'reject' && !reason.trim()) {
-      Alert.alert('Required', 'Please provide a rejection reason');
+    if (needsReason && reason.trim().length < 3) {
+      Alert.alert('Reason needed', 'Give a reason of at least 3 characters. The owner is emailed it.');
       return;
     }
     setSubmitting(true);
     try {
       if (action === 'approve') await onApprove();
       else if (action === 'reject') await onReject(reason.trim());
-      else if (action === 'deactivate') await onDeactivate();
+      else if (action === 'suspend') await onSuspend(reason.trim());
       else if (action === 'reactivate') await onReactivate();
+      else if (action === 'activatePlan') await onActivatePlan();
     } finally {
       // On success the parent closes the modal and the `visible` effect resets
       // this anyway. On failure the modal stays open, and without this it stayed
@@ -187,7 +213,7 @@ const ReviewModal: React.FC<{
             </View>
             <View style={[S.modalStatusBadge, { backgroundColor: cfg.bg }]}>
               <Text style={[S.modalStatusText, { color: cfg.fg }]}>
-                {companyStatusLabel(company.status)}
+                {companyStatusLabel(company.status, company)}
               </Text>
             </View>
           </LinearGradient>
@@ -241,6 +267,16 @@ const ReviewModal: React.FC<{
             </ScrollView>
           ) : (
             <ScrollView style={S.modalContent} showsVerticalScrollIndicator={false}>
+              {held && company.deletion ? (
+                <Text style={S.actionPrompt}>
+                  {company.deletion.status === 'failed'
+                    ? 'Its deletion did not finish, and it stays locked. Restore it or try again in the admin console.'
+                    : company.deletion.purgeAfter
+                      ? `${deletionLabel(company.deletion)}. Everyone is signed out. Restore it in the admin console any time before then.`
+                      : 'It is being deleted now.'}
+                </Text>
+              ) : (
+              <>
               <Text style={S.actionPrompt}>Select an action for this company:</Text>
 
               {/* Approve — for pending or previously-rejected companies. */}
@@ -277,45 +313,61 @@ const ReviewModal: React.FC<{
                 </TouchableOpacity>
               )}
 
-              {/* Deactivate — for active companies (blocks logins immediately). */}
+              {/* Suspend — for active companies (signs everyone out at once). */}
               {norm === 'active' && (
                 <TouchableOpacity
-                  style={[S.actionOption, action === 'deactivate' && S.actionOptionActive]}
-                  onPress={() => setAction('deactivate')}
+                  style={[S.actionOption, action === 'suspend' && S.actionOptionActive]}
+                  onPress={() => {
+                    setReason('');
+                    setAction('suspend');
+                  }}
                 >
                   <View style={[S.actionOptionIcon, { backgroundColor: colors.warningLighter }]}>
                     <Feather name="pause-circle" size={20} color={THEME.colors.warning} />
                   </View>
                   <View style={S.actionOptionInfo}>
-                    <Text style={S.actionOptionTitle}>Deactivate Company</Text>
-                    <Text style={S.actionOptionDesc}>Pause access at once; nothing is deleted</Text>
+                    <Text style={S.actionOptionTitle}>Suspend company</Text>
+                    <Text style={S.actionOptionDesc}>Everyone is signed out at once; nothing is deleted</Text>
                   </View>
-                  {action === 'deactivate' && <Feather name="check" size={18} color={THEME.colors.secondary} />}
+                  {action === 'suspend' && <Feather name="check" size={18} color={THEME.colors.secondary} />}
                 </TouchableOpacity>
               )}
 
-              {/* Reactivate — for inactive companies. */}
+              {/* Inactive: a suspension is reactivated; a plan that ended needs a plan. */}
               {norm === 'inactive' && (
                 <TouchableOpacity
-                  style={[S.actionOption, action === 'reactivate' && S.actionOptionActive]}
-                  onPress={() => setAction('reactivate')}
+                  style={[
+                    S.actionOption,
+                    (action === 'reactivate' || action === 'activatePlan') && S.actionOptionActive,
+                  ]}
+                  onPress={() => setAction(company.suspendedAt ? 'reactivate' : 'activatePlan')}
                 >
                   <View style={[S.actionOptionIcon, { backgroundColor: colors.successLighter }]}>
                     <Feather name="play-circle" size={20} color={THEME.colors.success} />
                   </View>
                   <View style={S.actionOptionInfo}>
-                    <Text style={S.actionOptionTitle}>Activate Company</Text>
-                    <Text style={S.actionOptionDesc}>Restore access; the owner and team can sign in again</Text>
+                    <Text style={S.actionOptionTitle}>
+                      {company.suspendedAt ? 'Reactivate company' : 'Activate a plan'}
+                    </Text>
+                    <Text style={S.actionOptionDesc}>
+                      {company.suspendedAt
+                        ? 'The owner and team can sign in again, as they left it'
+                        : 'Its plan ended: put it on a plan with an end date'}
+                    </Text>
                   </View>
-                  {action === 'reactivate' && <Feather name="check" size={18} color={THEME.colors.secondary} />}
+                  {(action === 'reactivate' || action === 'activatePlan') && (
+                    <Feather name="check" size={18} color={THEME.colors.secondary} />
+                  )}
                 </TouchableOpacity>
               )}
 
-              {action === 'reject' && (
+              {needsReason && (
                 <View style={S.reasonSection}>
-                  <Text style={S.reasonLabel}>Rejection Reason *</Text>
+                  <Text style={S.reasonLabel}>
+                    {action === 'suspend' ? 'Reason, emailed to the owner *' : 'Rejection reason *'}
+                  </Text>
                   <View style={S.quickReasons}>
-                    {REJECT_REASONS.map(r => (
+                    {(action === 'suspend' ? SUSPEND_REASONS : REJECT_REASONS).map(r => (
                       <TouchableOpacity
                         key={r}
                         style={[S.quickReason, reason === r && S.quickReasonActive]}
@@ -338,6 +390,8 @@ const ReviewModal: React.FC<{
                   />
                 </View>
               )}
+              </>
+              )}
             </ScrollView>
           )}
 
@@ -348,7 +402,7 @@ const ReviewModal: React.FC<{
             </TouchableOpacity>
             {tab === 'action' && action && (
               <TouchableOpacity
-                style={[S.submitBtn, action === 'approve' || action === 'reactivate' ? S.submitApprove : S.submitReject]}
+                style={[S.submitBtn, action === 'reject' || action === 'suspend' ? S.submitReject : S.submitApprove]}
                 onPress={handleSubmit}
                 disabled={submitting}
               >
@@ -360,9 +414,11 @@ const ReviewModal: React.FC<{
                       ? 'Approve'
                       : action === 'reject'
                         ? 'Reject'
-                        : action === 'deactivate'
-                          ? 'Deactivate'
-                          : 'Activate'}
+                        : action === 'suspend'
+                          ? 'Suspend'
+                          : action === 'reactivate'
+                            ? 'Reactivate'
+                            : 'Choose a plan'}
                   </Text>
                 )}
               </TouchableOpacity>
@@ -430,9 +486,15 @@ const CompanyCard: React.FC<{
       )}
     </View>
   );
+  // A phone row has room for one badge: a deletion's date says more than
+  // "Suspended", which it implies.
+  const held = company.deletion && deletionHoldsAccount(company.deletion) ? company.deletion : null;
+  const badge = held ? statusStyle(deletionTone(held)) : cfg;
   const status = (
-    <View style={[S.statusBadge, { backgroundColor: cfg.bg, borderColor: cfg.fg }]}>
-      <Text style={[S.statusText, { color: cfg.fg }]}>{companyStatusLabel(company.status)}</Text>
+    <View style={[S.statusBadge, { backgroundColor: badge.bg, borderColor: badge.fg }]}>
+      <Text style={[S.statusText, { color: badge.fg }]}>
+        {held ? deletionLabel(held) : companyStatusLabel(company.status, company)}
+      </Text>
     </View>
   );
 
@@ -656,11 +718,12 @@ const CompanyManagementScreen: React.FC = () => {
     [dispatch, selectedCompany],
   );
 
-  // Approving needs a plan and an end date, or a trial: the sheet asks.
-  const [termsOpen, setTermsOpen] = useState(false);
+  // Approving needs a plan and an end date, or a trial: the sheet asks. So
+  // does putting a company whose plan ended back on a plan.
+  const [termsMode, setTermsMode] = useState<'approve' | 'activate' | null>(null);
   const handleApprove = useCallback(async () => {
     setModalVisible(false);
-    setTermsOpen(true);
+    setTermsMode('approve');
   }, []);
 
   const handleReject = useCallback(
@@ -674,12 +737,13 @@ const CompanyManagementScreen: React.FC = () => {
     [decide, selectedCompany],
   );
 
-  const handleDeactivate = useCallback(
-    () =>
+  const handleSuspend = useCallback(
+    (reason: string) =>
       decide(
         'inactive',
-        'Deactivated',
-        `${selectedCompany?.name} has been deactivated. Its team can no longer sign in, and the owner has been emailed.`,
+        'Suspended',
+        `${selectedCompany?.name} is signed out and cannot sign in until you reactivate it. The owner has been emailed the reason.`,
+        reason,
       ),
     [decide, selectedCompany],
   );
@@ -688,11 +752,18 @@ const CompanyManagementScreen: React.FC = () => {
     () =>
       decide(
         'active',
-        'Activated',
-        `${selectedCompany?.name} is active again. The owner has been emailed.`,
+        'Reactivated',
+        `${selectedCompany?.name} can sign in again. The owner has been emailed.`,
       ),
     [decide, selectedCompany],
   );
+
+  // A company whose plan ended needs a plan: the server refuses a bare
+  // "active" for an expired one.
+  const handleActivatePlan = useCallback(async () => {
+    setModalVisible(false);
+    setTermsMode('activate');
+  }, []);
 
   const loadMore = useCallback(() => {
     if (status === 'loading') return;
@@ -942,20 +1013,24 @@ const CompanyManagementScreen: React.FC = () => {
         onClose={() => setModalVisible(false)}
         onApprove={handleApprove}
         onReject={handleReject}
-        onDeactivate={handleDeactivate}
+        onSuspend={handleSuspend}
         onReactivate={handleReactivate}
+        onActivatePlan={handleActivatePlan}
       />
       {selectedCompany && (
         <PlanTermsSheet
-          visible={termsOpen}
-          title={`Approve ${selectedCompany.name}`}
-          confirmLabel="Approve"
-          allowTrial
+          visible={termsMode !== null}
+          title={termsMode === 'activate' ? `Activate a plan for ${selectedCompany.name}` : `Approve ${selectedCompany.name}`}
+          confirmLabel={termsMode === 'activate' ? 'Activate plan' : 'Approve'}
+          allowTrial={termsMode !== 'activate'}
           requestedPlan={(selectedCompany as { requestedPlan?: string | null }).requestedPlan}
-          onClose={() => setTermsOpen(false)}
+          onClose={() => setTermsMode(null)}
           onConfirm={async terms => {
-            setTermsOpen(false);
-            await decide('active', 'Approved', `${selectedCompany.name} has been approved.`, undefined, terms);
+            const mode = termsMode;
+            setTermsMode(null);
+            await (mode === 'activate'
+              ? decide('active', 'Plan activated', `${selectedCompany.name} is on its new plan. The owner has been emailed.`, undefined, terms)
+              : decide('active', 'Approved', `${selectedCompany.name} has been approved.`, undefined, terms));
           }}
         />
       )}
