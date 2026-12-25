@@ -56,6 +56,25 @@ export const AdminScreenHeader: React.FC<{
   </View>
 );
 
+/**
+ * The back arrow for a screen pushed onto a stack, for the header's `left`.
+ * Draws nothing when there is nothing to go back to, so a screen can carry it
+ * whether it is opened from a list or is a stack's first screen.
+ */
+export type AdminBackNav = { canGoBack: () => boolean; goBack: () => void };
+export const AdminBackButton: React.FC<{ navigation?: AdminBackNav }> = ({ navigation }) =>
+  navigation?.canGoBack() ? (
+    <TouchableOpacity
+      onPress={() => navigation.goBack()}
+      style={s.backBtn}
+      hitSlop={spacing.sm}
+      accessibilityRole="button"
+      accessibilityLabel="Back"
+    >
+      <Feather name="arrow-left" size={22} color={colors.textPrimary} />
+    </TouchableOpacity>
+  ) : null;
+
 // ── KPI stat card ─────────────────────────────────────
 export const KpiStatCard: React.FC<{
   label: string;
@@ -117,7 +136,11 @@ export const StatusPill: React.FC<{ status: string; label?: string }> = ({ statu
   const { fg, bg } = statusStyle(status);
   return (
     <View style={[s.pill, { backgroundColor: bg }]}>
-      <Text style={[s.pillText, { color: fg }]}>{label ?? status}</Text>
+      {/* Sentence case: a CSS-style capitalize turned "Not reviewed" into
+          "Not Reviewed". A raw status word gets only its first letter raised. */}
+      <Text style={[s.pillText, { color: fg }]}>
+        {label ?? status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, ' ')}
+      </Text>
     </View>
   );
 };
@@ -182,6 +205,7 @@ const s = StyleSheet.create({
     borderBottomColor: colors.border,
   },
   headerCenter: { flex: 1 },
+  backBtn: { padding: spacing.xxs },
   headerTitle: { ...typography.h4, color: colors.textPrimary },
   headerSub: { ...typography.caption, color: colors.textSecondary, marginTop: 1 },
 
@@ -220,7 +244,7 @@ const s = StyleSheet.create({
     borderRadius: radius.xs,
     alignSelf: 'flex-start',
   },
-  pillText: { ...typography.labelSm, textTransform: 'capitalize' },
+  pillText: { ...typography.labelSm },
 
   // ── Roster row ──
   row: {

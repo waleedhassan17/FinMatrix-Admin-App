@@ -27,6 +27,8 @@ export const getAllCompaniesAPI = async (
   isTrial?: boolean,
   /** Company name or email, or the owner's name or email ("contains"). */
   search?: string,
+  /** Real business, tester or not reviewed; omit for all. */
+  label?: 'real' | 'tester' | 'unreviewed',
 ): Promise<any> => {
   try {
     const res = await api.get('/super-admin/companies', {
@@ -39,6 +41,7 @@ export const getAllCompaniesAPI = async (
         // 'true'/'false', and page/limit go through a ParseIntPipe that 400s
         // on an empty string -- so undefined is omitted, never serialised.
         ...(isTrial === undefined ? {} : { isTrial: String(isTrial) }),
+        ...(label ? { label } : {}),
       },
     });
     return res.data;

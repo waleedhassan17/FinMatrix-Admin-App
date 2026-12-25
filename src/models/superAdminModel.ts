@@ -5,6 +5,8 @@
 // (moved verbatim from superAdminSlice — Consultant_Mobile convention:
 // models hold the shapes, slices hold the state).
 
+import type { CompanyLabel } from './companyLabel';
+
 export interface PlatformStats {
   companies: {
     total: number;
@@ -54,6 +56,10 @@ export interface CompanyListItem {
   ownerName: string | null;
   ownerEmail: string | null;
   ownerPhone: string | null;
+  /** Testing-phase account (may be bulk-deleted in the console). */
+  isDemo: boolean;
+  /** Real business, tester or not reviewed. */
+  accountLabel: CompanyLabel;
 }
 
 /** The person who registered the company (its `createdBy`). */
@@ -104,6 +110,8 @@ export interface CompanyDetail {
   members: CompanyMember[];
   subscriptions: CompanySubscription[];
   owner: CompanyOwner | null;
+  isDemo: boolean;
+  accountLabel: CompanyLabel;
 }
 
 /**

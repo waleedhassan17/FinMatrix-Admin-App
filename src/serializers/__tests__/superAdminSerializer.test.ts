@@ -177,3 +177,26 @@ describe('subscriptionListResponseSerializer', () => {
     expect(page.data[0].plan).toBeNull();
   });
 });
+
+describe('company labels on rows and detail', () => {
+  it('keeps the server label, and reads a demo as a tester from an older server', () => {
+    const page = companyListResponseSerializer({
+      data: {
+        data: [
+          { id: 'c1', name: 'A', accountLabel: 'real' },
+          { id: 'c2', name: 'B', isDemo: true },
+          { id: 'c3', name: 'C' },
+        ],
+        pagination: { total: 3 },
+      },
+    });
+    expect(page.data.map(c => c.accountLabel)).toEqual(['real', 'tester', 'unreviewed']);
+    expect(page.data[1].isDemo).toBe(true);
+  });
+
+  it('carries the label on the company detail', () => {
+    const d = companyDetailResponseSerializer({ data: { id: 'c1', name: 'A', accountLabel: 'tester', isDemo: true } });
+    expect(d.accountLabel).toBe('tester');
+    expect(d.isDemo).toBe(true);
+  });
+});
