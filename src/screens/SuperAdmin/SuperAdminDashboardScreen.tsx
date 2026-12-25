@@ -181,7 +181,7 @@ const SuperAdminDashboardScreen: React.FC = () => {
       filter: 'pending',
       tone: companies?.pending ? colors.warning : undefined,
     },
-    { label: 'Deactivated', value: companies?.suspended, filter: 'inactive' },
+    { label: 'Suspended', value: companies?.suspended, filter: 'inactive' },
     { label: 'Rejected', value: companies?.rejected, filter: 'rejected' },
     { label: 'New this week', value: companies?.recentWeek },
   ];
@@ -349,7 +349,7 @@ const SuperAdminDashboardScreen: React.FC = () => {
                   (r.industry ?? '—')
                 }
                 status={r.status}
-                statusLabel={companyStatusLabel(r.status)}
+                statusLabel={companyStatusLabel(r.status, r)}
                 onPress={() => openCompany(r)}
                 last={i === stats.recentRegistrations.length - 1}
               />
