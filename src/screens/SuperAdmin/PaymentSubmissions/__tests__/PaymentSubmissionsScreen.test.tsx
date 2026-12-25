@@ -111,12 +111,20 @@ const pressText = async (tree: renderer.ReactTestRenderer, label: string) => {
   });
 };
 
+// Unmounted after each test, so the list cannot update after the test ends.
+let mounted: renderer.ReactTestRenderer | null = null;
+afterEach(() => {
+  act(() => mounted?.unmount());
+  mounted = null;
+});
+
 const mount = async (rows: PaymentSubmissionView[]) => {
   (listPaymentSubmissionsAPI as jest.Mock).mockResolvedValue(rows);
   let tree!: renderer.ReactTestRenderer;
   await act(async () => {
     tree = renderer.create(<PaymentSubmissionsScreen />);
   });
+  mounted = tree;
   return tree;
 };
 
