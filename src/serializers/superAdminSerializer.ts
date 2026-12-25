@@ -27,6 +27,7 @@ import type {
   CompanySubscription,
   FeatureOverrideResult,
   CompanyType,
+  DeletionSummary,
 } from '../models/superAdminModel';
 
 const unwrapEnvelope = (res: any): any => res?.data ?? res;
@@ -78,6 +79,20 @@ const paginatedListSerializer = <T>(
 };
 
 // ─── Companies ───────────────────────────────────────
+/** A deletion on a company or user row; null when there is none (or no id). */
+export const deletionSerializer = (raw: unknown): DeletionSummary | null => {
+  const d = obj(raw);
+  if (!d.id || !d.status) return null;
+  return {
+    id: str(d.id),
+    status: str(d.status),
+    purgeAfter: nstr(d.purgeAfter),
+    reason: str(d.reason),
+    requestedAt: str(d.requestedAt),
+    error: nstr(d.error),
+  };
+};
+
 /**
  * A row coercer, not a cast. CompanyCard renders `company.name.slice(0, 2)`
  * and keyExtractor returns `item.id`, so a row missing either throws or makes
@@ -105,6 +120,8 @@ export const companyRowSerializer = (raw: unknown): CompanyListItem => {
     ownerPhone: nstr(c.ownerPhone),
     isDemo: bool(c.isDemo),
     accountLabel: labelOf({ accountLabel: nstr(c.accountLabel), isDemo: bool(c.isDemo) }),
+    suspendedAt: nstr(c.suspendedAt),
+    deletion: deletionSerializer(c.deletion),
   };
 };
 
@@ -161,6 +178,9 @@ export const companyDetailResponseSerializer = (res: any): CompanyDetail => {
     })(),
     isDemo: bool(c.isDemo),
     accountLabel: labelOf({ accountLabel: nstr(c.accountLabel), isDemo: bool(c.isDemo) }),
+    suspendedAt: nstr(c.suspendedAt),
+    suspensionReason: nstr(c.suspensionReason),
+    deletion: deletionSerializer(c.deletion),
   };
 };
 
@@ -229,6 +249,7 @@ export const platformStatsResponseSerializer = (res: any): PlatformStats => {
         industry: nstr(r.industry),
         email: nstr(r.email),
         status: str(r.status, 'pending'),
+        suspendedAt: nstr(r.suspendedAt),
         createdAt: str(r.createdAt),
         ownerName: nstr(r.ownerName),
         ownerEmail: nstr(r.ownerEmail),
